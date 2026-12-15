@@ -1,0 +1,213 @@
+name: Anak Buah
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 23 * * *"   # sekitar jam 06.17 WIB
+permissions:
+  contents: write
+jobs:
+  kerja:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Siapkan alat
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          pip install -q gtts pillow requests
+      - name: Kerjakan video
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+        shell: python
+        run: |
+          import os, random, re, subprocess, tempfile, textwrap, time
+          import requests
+          from gtts import gTTS
+          from PIL import Image, ImageDraw, ImageFont
+
+          TEMA = "wawancara kerja"   # ganti tema channel di sini
+          KUNCI = os.environ["GEMINI_API_KEY"].strip()
+          TOKEN = os.environ["TELEGRAM_TOKEN"].strip()
+          WARNA = ["#2ebd6b", "#f2a115", "#3b76e8", "#e0454f", "#8b4de0"]
+          TOKOH = [("#2b2b2b", False, False, "senyum"), ("#6b4226", True, False, "senyum"),
+                   ("#1c1c1c", True, True, "datar"), ("#4a4a4a", False, True, "cemberut"),
+                   ("#dddddd", True, True, "cemberut")]
+
+          def telegram(metode, **kw):
+              r = requests.post(f"https://api.telegram.org/bot{TOKEN}/{metode}", timeout=300, **kw).json()
+              if not r.get("ok"):
+                  raise RuntimeError(f"Telegram: {r.get('description')}")
+              return r["result"]
+
+          def cari_chat():
+              if os.path.exists("chat_id.txt"):
+                  return open("chat_id.txt").read().strip()
+              for u in reversed(telegram("getUpdates")):
+                  chat = u.get("message", {}).get("chat", {})
+                  if chat.get("type") == "private":
+                      with open("chat_id.txt", "w") as f:
+                          f.write(str(chat["id"]))
+                      return str(chat["id"])
+              raise RuntimeError("Buka bot kamu di Telegram, kirim 'halo', lalu jalankan lagi.")
+
+          def daftar_model():
+              r = requests.get("https://generativelanguage.googleapis.com/v1beta/models",
+                               headers={"x-goog-api-key": KUNCI}, params={"pageSize": 1000}, timeout=60)
+              if r.status_code != 200:
+                  raise RuntimeError(f"Kunci Gemini ditolak ({r.status_code}): {r.text[:300]}")
+              nama = [m["name"] for m in r.json()["models"]
+                      if "generateContent" in m.get("supportedGenerationMethods", [])
+                      and re.fullmatch(r"models/gemini-[\d.]+-flash(-lite)?", m["name"])]
+              versi = lambda n: [int(x) for x in re.findall(r"\d+", n)]
+              return sorted(nama, key=lambda n: ("lite" in n, versi(n)), reverse=True)
+
+          def buat_naskah():
+              riwayat = open("riwayat.txt").read().splitlines() if os.path.exists("riwayat.txt") else []
+              perintah = f"""Kamu penulis video pendek berbahasa Indonesia. Tema channel: {TEMA}.
+          Pilih sendiri satu topik spesifik yang berbeda dari daftar ini: {riwayat[-30:]}
+          Balas tepat 6 baris tanpa teks lain.
+          Baris 1: TOPIK: nama topik singkat
+          Baris 2-6: pertanyaan | tips jawaban (maksimal 8 kata)
+          Urutkan dari termudah sampai tersulit. Jangan mengarang angka atau fakta."""
+              galat = "tidak ada model"
+              for model in daftar_model()[:5]:
+                  r = requests.post(
+                      f"https://generativelanguage.googleapis.com/v1beta/{model}:generateContent",
+                      headers={"x-goog-api-key": KUNCI}, timeout=120,
+                      json={"contents": [{"parts": [{"text": perintah}]}]})
+                  if r.status_code != 200:
+                      galat = f"{model} {r.status_code}: {r.text[:200]}"
+                      time.sleep(5)
+                      continue
+                  bagian = r.json().get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                  teks = "".join(p.get("text", "") for p in bagian).replace("**", "")
+                  topik = re.search(r"TOPIK\s*:\s*(.+)", teks)
+                  soal = [re.sub(r"^[\s\d.\-*)]+", "", b).split("|", 1)
+                          for b in teks.splitlines() if "|" in b]
+                  if topik and len(soal) >= 5:
+                      return topik.group(1).strip(), [(a.strip(), b.strip()) for a, b in soal[:5]]
+                  galat = f"{model}: format naskah salah"
+              raise RuntimeError(f"Gemini gagal. {galat}")
+
+          def tulis(g, teks, y, ukuran, warna, lebar=24):
+              font = ImageFont.load_default(size=ukuran)
+              for baris in textwrap.wrap(teks, lebar)[:5]:
+                  g.text((360, y), baris, font=font, fill=warna, anchor="ma",
+                         stroke_width=1, stroke_fill=warna)
+                  y += int(ukuran * 1.3)
+
+          def buat_gambar(path, level, label, judul, isi, warna, angka=None):
+              rambut, kacamata, kumis, mulut = TOKOH[(level - 1) % 5 if level else 0]
+              img = Image.new("RGB", (720, 1280))
+              g = ImageDraw.Draw(img)
+              gelap = 1 - max(level - 1, 0) * 0.13
+              for y in range(1280):
+                  g.line((0, y, 720, y), fill=tuple(int((c - y // 12) * gelap) for c in (214, 190, 160)))
+              g.rectangle((60, 220, 200, 420), fill="#9fd3f5", outline="#5b4636", width=10)
+              g.line((130, 220, 130, 420), fill="#5b4636", width=8)
+              g.ellipse((545, 230, 655, 340), fill="white", outline="#333333", width=8)
+              g.line((600, 285, 600, 250), fill="#333333", width=6)
+              g.line((600, 285, 625, 285), fill="#333333", width=6)
+              g.rounded_rectangle((190, 500, 530, 800), 90, fill=warna)
+              g.polygon([(315, 505), (405, 505), (360, 600)], fill="white")
+              g.polygon([(350, 530), (370, 530), (380, 640), (360, 670), (340, 640)], fill="#222222")
+              g.ellipse((235, 235, 485, 450), fill=rambut)
+              g.ellipse((245, 265, 475, 510), fill="#f0c6a0")
+              miring = 14 if mulut == "cemberut" else 0
+              for x in (315, 405):
+                  g.ellipse((x - 11, 360, x + 11, 382), fill="#222222")
+                  if kacamata:
+                      g.rounded_rectangle((x - 36, 345, x + 36, 398), 14, outline="#222222", width=6)
+                  kiri = x < 360
+                  g.line((x - 28, 325 if kiri else 325 + miring, x + 28, 325 + miring if kiri else 325),
+                         fill="#222222", width=9)
+              if kacamata:
+                  g.line((351, 368, 369, 368), fill="#222222", width=6)
+              if kumis:
+                  g.ellipse((310, 420, 410, 448), fill=rambut)
+              if mulut == "senyum":
+                  g.arc((315, 410, 405, 475), 20, 160, fill="#222222", width=8)
+              elif mulut == "datar":
+                  g.line((330, 468, 390, 468), fill="#222222", width=8)
+              else:
+                  g.arc((320, 458, 400, 510), 200, 340, fill="#222222", width=8)
+              g.rectangle((0, 660, 720, 1280), fill="#6e4326")
+              g.rectangle((0, 660, 720, 685), fill="#8d5a36")
+              g.rounded_rectangle((40, 720, 680, 1140), 28, fill="white")
+              g.rounded_rectangle((40, 720, 680, 800), 28, fill=warna)
+              tulis(g, judul, 738, 36, "white", 30)
+              tulis(g, isi, 840, 46, "#171a2b", 26)
+              g.rounded_rectangle((40, 60, 680, 190), 24, fill="#171a2b")
+              tulis(g, label, 75, 46, "white")
+              for i in range(5):
+                  g.rounded_rectangle((110 + i * 102, 145, 200 + i * 102, 167), 10,
+                                      fill=warna if i < level else "#4a4e69")
+              if angka:
+                  g.ellipse((545, 540, 675, 670), fill="#ffd23f")
+                  g.text((610, 605), str(angka), font=ImageFont.load_default(size=80),
+                         fill="#171a2b", anchor="mm")
+              img.save(path)
+
+          def buat_video(topik, soal):
+              folder = tempfile.mkdtemp()
+              klip = []
+
+              def adegan(level, label, judul, isi, warna, ucapan=None, angka=None):
+                  n = len(klip)
+                  gambar = f"{folder}/g{n:03}.png"
+                  buat_gambar(gambar, level, label, judul, isi, warna, angka)
+                  if ucapan:
+                      suara = f"{folder}/s{n:03}.mp3"
+                      gTTS(ucapan, lang="id").save(suara)
+                      audio = ["-i", suara, "-af", "apad=pad_dur=0.5", "-shortest"]
+                  else:
+                      audio = ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "1"]
+                  keluar = f"{folder}/k{n:03}.mp4"
+                  subprocess.run(
+                      ["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-framerate", "30",
+                       "-i", gambar, *audio, "-vf", "scale=744:1322,crop=720:1280:12+12*sin(t*2):21",
+                       "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+                       "-c:a", "aac", "-ar", "44100", "-ac", "2", keluar], check=True)
+                  klip.append(keluar)
+
+              pembuka = f"{topik}, tapi tiap pertanyaan naik level."
+              adegan(0, "SIAP?", "TANTANGAN", pembuka, WARNA[4], pembuka)
+              for i, (tanya, tips) in enumerate(soal, start=1):
+                  label, warna = f"LEVEL {i} / 5", WARNA[i - 1]
+                  adegan(i, label, "BERTANYA", tanya, warna, tanya)
+                  for angka in (3, 2, 1):
+                      adegan(i, label, "JAWAB DULU", tanya, warna, angka=angka)
+                  adegan(i, label, "KERANGKA JAWABAN", tips, warna, tips)
+              akhir = "Kamu kuat sampai level berapa? Tulis di komentar."
+              adegan(0, "SELESAI", "GILIRANMU", akhir, WARNA[4], akhir)
+              with open(f"{folder}/daftar.txt", "w") as f:
+                  f.writelines(f"file '{k}'\n" for k in klip)
+              hasil = f"{folder}/video.mp4"
+              subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0",
+                              "-i", f"{folder}/daftar.txt", "-c", "copy", hasil], check=True)
+              return hasil
+
+          chat = cari_chat()
+          try:
+              topik, soal = buat_naskah()
+              video = buat_video(topik, soal)
+              naskah = "\n".join(f"{i}. {a}\n   Tips: {b}" for i, (a, b) in enumerate(soal, 1))
+              keterangan = f"Video hari ini, Bos!\n{topik}\n\n{naskah}\n\nCek dulu sebelum upload."
+              with open(video, "rb") as f:
+                  telegram("sendVideo", data={"chat_id": chat, "caption": keterangan[:1000],
+                                              "supports_streaming": True}, files={"video": f})
+              with open("riwayat.txt", "a") as f:
+                  f.write(topik + "\n")
+          except Exception as e:
+              pesan = str(e).replace(TOKEN, "***").replace(KUNCI, "***")
+              telegram("sendMessage", data={"chat_id": chat, "text": f"Gagal, Bos: {pesan[:800]}"})
+              raise SystemExit(pesan)
+      - name: Simpan catatan
+        if: always()
+        run: |
+          git config user.name "anak-buah"
+          git config user.email "anak-buah@users.noreply.github.com"
+          for f in chat_id.txt riwayat.txt; do [ -f $f ] && git add $f; done
+          git diff --cached --quiet || (git commit -m "catatan anak buah" && git push)
