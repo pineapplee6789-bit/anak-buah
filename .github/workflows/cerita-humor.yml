@@ -31,7 +31,7 @@ jobs:
           TEMA = "wawancara kerja"   # ganti tema channel di sini
           KUNCI = os.environ["GEMINI_API_KEY"].strip()
           TOKEN = os.environ["TELEGRAM_TOKEN"].strip()
-          WARNA = ["#2ebd6b", "#f2a115", "#3b76e8", "#e0454f", "#8b4de0"]
+          WARNA = ["#2b2f4a", "#7b3fe4", "#e8590c", "#23262e", "#c2255c"]
           TOKOH = [("#2b2b2b", False, False, "senyum"), ("#6b4226", True, False, "senyum"),
                    ("#1c1c1c", True, True, "datar"), ("#4a4a4a", False, True, "cemberut"),
                    ("#dddddd", True, True, "cemberut")]
@@ -173,13 +173,21 @@ jobs:
           BAJU = ["#2b2f4a", "#7b3fe4", "#e8590c", "#23262e", "#c2255c"]
           RAMBUT = ["#1c1c1c", "#6b4226", "#2b2b2b", "#e8590c", "#3b76e8"]
 
-          def suara_ai(folder, n, teks):
+          VAR = dict(geser=1.0, ketuk=0.25, lagu=0, nada_tokoh=0)
+          SUARA = {"narator": ("id-ID-GadisNeural", "+6%", "+0Hz"), "tokoh": ("id-ID-ArdiNeural", "+8%", "+0Hz"),
+                   "teman": ("id-ID-ArdiNeural", "+12%", "+9Hz"), "bos": ("id-ID-ArdiNeural", "-8%", "-16Hz"),
+                   "ibu": ("id-ID-GadisNeural", "+4%", "+7Hz")}
+
+          def suara_ai(folder, n, teks, peran="narator"):
               mp3, raw = f"{folder}/s{n}.mp3", f"{folder}/s{n}.raw"
-              filt = "atempo=1.06,acompressor=threshold=0.1:ratio=3,volume=1.3"
+              filt = "acompressor=threshold=0.1:ratio=3,volume=1.3"
+              nama, laju, nada_ = SUARA.get(peran, SUARA["narator"])
+              if peran == "tokoh":
+                  nada_ = f"{VAR['nada_tokoh']:+d}Hz"
               try:
                   import asyncio, edge_tts
                   async def _s():
-                      await edge_tts.Communicate(teks, "id-ID-ArdiNeural", rate="+8%", pitch="-3Hz").save(mp3)
+                      await edge_tts.Communicate(teks, nama, rate=laju, pitch=nada_).save(mp3)
                   asyncio.run(_s())
                   if os.path.getsize(mp3) < 1500:
                       raise RuntimeError("suara kosong")
@@ -189,6 +197,27 @@ jobs:
               subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", mp3, "-af", filt,
                               "-f", "s16le", "-ac", "1", "-ar", str(SR), raw], check=True)
               return np.fromfile(raw, dtype=np.int16).astype(np.float32) / 32768
+
+          LAGU = [[(261.6, 329.6, 392.0), (220.0, 261.6, 329.6), (174.6, 220.0, 261.6), (196.0, 246.9, 293.7)],
+                  [(220.0, 261.6, 329.6), (174.6, 220.0, 261.6), (261.6, 329.6, 392.0), (196.0, 246.9, 293.7)],
+                  [(293.7, 349.2, 440.0), (233.1, 293.7, 349.2), (261.6, 329.6, 392.0), (220.0, 277.2, 329.6)],
+                  [(196.0, 246.9, 293.7), (261.6, 329.6, 392.0), (220.0, 261.6, 329.6), (174.6, 220.0, 261.6)]]
+          POLA = [(0, 1, 2, 1, 2, 1, 0, 1), (0, 2, 1, 2, 0, 2, 1, 2), (2, 1, 0, 1, 2, 0, 1, 0)]
+
+          def musik(n):
+              akor = LAGU[VAR["lagu"] % 4]
+              pola = POLA[VAR["lagu"] % 3]
+              hasil = np.zeros(n, dtype=np.float32)
+              ketuk = int(SR * VAR["ketuk"])
+              for i, mulai in enumerate(range(0, n, ketuk)):
+                  a = [f * VAR["geser"] for f in akor[(i // 8) % 4]]
+                  taruh(hasil, nada(a[pola[i % 8]] * 2, 0.25, 0.03), mulai)
+                  if i % 4 == 0:
+                      taruh(hasil, nada(a[0] / 2, 0.5, 0.07), mulai)
+                      taruh(hasil, tendang(0.12), mulai)
+                  if i % 2 == 1:
+                      taruh(hasil, hihat(0.05), mulai)
+              return hasil
 
           def pilih(nilai, daftar, cadangan):
               n = re.sub(r"[^a-z_]", "", nilai.lower().replace(" ", "_"))
@@ -206,14 +235,16 @@ jobs:
           Alur: pengantar singkat, masalah makin membesar, puncak panik, lalu akhir yang mengejutkan dan lucu (punchline di adegan terakhir).
           Balas tanpa teks lain dengan format ini:
           Baris 1: JUDUL: judul singkat yang bikin penasaran (maksimal 7 kata)
-          Baris 2 sampai 13: tepat 12 baris, tiap baris 6 bagian dipisah tanda | dengan urutan:
-          lokasi | ekspresi | properti | efek | figuran | narasi
+          Baris 2 sampai 13: tepat 12 baris, tiap baris 7 bagian dipisah tanda | dengan urutan:
+          lokasi | ekspresi | properti | efek | figuran | pembicara | narasi
           Pilihan lokasi: kamar_mandi, kos, dapur, kantor, jalan
           Pilihan ekspresi: biasa, kaget, panik, senang, sedih, marah, capek
           Pilihan properti: tidak, hp, jam, uang, mie, kopi, laptop, kucing, surat
           Pilihan efek: tidak, getar, ketuk, keringat, zoom, flash, sensor
           Pilihan figuran: tidak, teman, bos, ibu
-          narasi: satu kalimat santai bahasa Indonesia, 8 sampai 16 kata, dibaca narator, cocok dengan gambar adegannya."""
+          Pilihan pembicara: narator, tokoh, figuran
+          pembicara = siapa yang bicara di adegan itu. narator = pencerita. tokoh = tokoh utama bicara langsung (ucapan atau gumaman lucu). figuran = tokoh figuran bicara langsung (hanya jika kolom figuran bukan tidak). Buat minimal 5 adegan dialog langsung (tokoh atau figuran), sisanya narator, agar terasa seperti percakapan.
+          narasi: satu kalimat santai bahasa Indonesia, 8 sampai 16 kata, dibaca pembicara, cocok dengan gambar adegannya."""
               galat = "tidak ada model"
               for model in daftar_model()[:5]:
                   r = requests.post(
@@ -230,16 +261,16 @@ jobs:
                   adegan, lokasi_lalu = [], "kos"
                   for b in teks.splitlines():
                       x = [s.strip() for s in b.split("|")]
-                      if len(x) < 6:
+                      if len(x) < 7:
                           continue
                       x[0] = re.sub(r"^[\s\d.\-*)]+", "", x[0])
-                      narasi = re.sub(r"[^\w\s,.?!'\-:;%]", "", " ".join(x[5:])).strip()
+                      narasi = re.sub(r"[^\w\s,.?!'\-:;%]", "", " ".join(x[6:])).strip()
                       if len(narasi.split()) < 3:
                           continue
                       lokasi_lalu = pilih(x[0], LOKASI, lokasi_lalu)
                       adegan.append(dict(lokasi=lokasi_lalu, ekspresi=pilih(x[1], EKSPRESI, "biasa"),
                                          properti=pilih(x[2], PROPERTI, "tidak"), efek=pilih(x[3], EFEK, "tidak"),
-                                         figuran=pilih(x[4], FIGURAN, "tidak"), narasi=narasi))
+                                         figuran=pilih(x[4], FIGURAN, "tidak"), pembicara=pilih(x[5], ["narator", "tokoh", "figuran"], "narator"), narasi=narasi))
                   if judul and len(adegan) >= 8:
                       return re.sub(r"[^\w\s,.?!'\-:;%]", "", judul.group(1)).strip(), adegan[:12]
                   galat = f"{model}: format cerita salah"
@@ -556,11 +587,16 @@ jobs:
               pak = random.Random(judul)
               baju, rambut = pak.choice(BAJU), pak.choice(RAMBUT)
               kacamata, kumis = pak.random() < 0.35, False
+              VAR.update(geser=pak.choice([0.84, 0.89, 1.0, 1.12, 1.26]), ketuk=pak.choice([0.22, 0.25, 0.28]),
+                         lagu=pak.randrange(12), nada_tokoh=pak.choice([-6, -2, 0, 3]))
               gaya = pak.randrange(4)
               adegan = []
 
               def tambah(**kw):
-                  v = suara_ai(folder, len(adegan), kw["narasi"])
+                  peran = kw.get("pembicara", "narator")
+                  if peran == "figuran":
+                      peran = kw["figuran"] if kw["figuran"] != "tidak" else "tokoh"
+                  v = suara_ai(folder, len(adegan), kw["narasi"], peran)
                   kw.update(suara=v, frame=int(max(len(v) / SR + 0.6, 1.8) * FPS))
                   adegan.append(kw)
 
