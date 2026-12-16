@@ -124,7 +124,14 @@ jobs:
               g.line((645, 505, 665, 505), fill="#333333", width=5)
               lampu = Image.new("L", (720, 1280), 0)  # sorot lampu
               ImageDraw.Draw(lampu).polygon([(310, 0), (410, 0), (620, 760), (100, 760)], fill=28 + level * 7)
-              return Image.composite(Image.new("RGB", (720, 1280), "#fff6dc"), img, lampu)
+              hasil = Image.composite(Image.new("RGB", (720, 1280), "#fff6dc"), img, lampu)
+              rng = np.random.default_rng(level)
+              arr = np.asarray(hasil).astype(np.float32)
+              arr += rng.integers(-9, 10, (1280, 720, 1))
+              yy, xx = np.mgrid[0:1280, 0:720]
+              jauh = np.sqrt(((xx - 360) / 360) ** 2 + ((yy - 640) / 640) ** 2) / 1.41
+              arr *= (1 - 0.5 * jauh ** 2)[:, :, None]
+              return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
 
           def orang(g, x, y, s, baju, rambut, kacamata, kumis, mulut, buka=0.0, kedip=False, alis=0):
               def k(dx, dy, w, h, warna):
@@ -205,22 +212,76 @@ jobs:
                       n += 1
                   y += ukuran * 1.35
 
+          def teks_kartu(g, teks, atas):
+              for ukuran in (46, 40, 34, 30):
+                  font = huruf(ukuran)
+                  baris = bungkus(teks, font, 570)
+                  if len(baris) * ukuran * 1.3 <= 190:
+                      break
+              y = atas + (190 - len(baris) * ukuran * 1.3) / 2
+              for b in baris:
+                  g.text((360, y), " ".join(b), font=font, fill="#171a2b", anchor="ma",
+                         stroke_width=1, stroke_fill="#171a2b")
+                  y += ukuran * 1.3
+
+          def subtitle(g, teks, t, lama):
+              kata = teks.split()
+              if not kata or lama <= 0:
+                  return
+              idx = int(min(max((t - 0.12) / lama, 0), 0.999) * len(kata))
+              awal = idx // 3 * 3
+              tampil = [k.upper() for k in kata[awal:awal + 3]]
+              for ukuran in (56, 48, 42, 36, 30):
+                  font = huruf(ukuran)
+                  lebar = sum(font.getlength(k) for k in tampil) + font.getlength(" ") * (len(tampil) - 1)
+                  if lebar <= 650:
+                      break
+              x = 360 - lebar / 2
+              for j, k in enumerate(tampil):
+                  g.text((x, 1068), k, font=font, fill="#ffd23f" if awal + j == idx else "white",
+                         stroke_width=5, stroke_fill="#111111")
+                  x += font.getlength(k) + font.getlength(" ")
+
+          def taruh(wadah, bunyi, mulai):
+              akhir = min(len(wadah), mulai + len(bunyi))
+              if akhir > mulai:
+                  wadah[mulai:akhir] += bunyi[:akhir - mulai]
+
           def nada(f, lama, keras):
               t = np.arange(int(SR * lama)) / SR
               return keras * np.sin(2 * np.pi * f * t) * np.exp(-t * 5 / lama)
 
+          def desis(lama, keras):
+              # suara "wuss" saat kartu meluncur
+              n = int(SR * lama)
+              t = np.arange(n) / SR
+              bising = np.random.default_rng(3).standard_normal(n)
+              lunak = np.convolve(bising, np.ones(24) / 24, mode="same")
+              return (keras * 2.2 * lunak * np.sin(np.pi * t / lama) ** 2).astype(np.float32)
+
+          def tendang(keras):
+              t = np.arange(int(SR * 0.22)) / SR
+              return (keras * np.sin(2 * np.pi * np.cumsum(120 * np.exp(-t * 14) + 45) / SR) * np.exp(-t * 14)).astype(np.float32)
+
+          def hihat(keras):
+              n = int(SR * 0.05)
+              b = np.random.default_rng(5).standard_normal(n)
+              b = b - np.convolve(b, np.ones(6) / 6, mode="same")
+              return (keras * b * np.exp(-np.arange(n) / SR * 90)).astype(np.float32)
+
           def musik(n):
-              # musik latar buatan sendiri, jadi bebas hak cipta
+              # musik latar buatan sendiri (bass, arpeggio, drum), jadi bebas hak cipta
               akor = [(261.6, 329.6, 392.0), (220.0, 261.6, 329.6), (174.6, 220.0, 261.6), (196.0, 246.9, 293.7)]
               hasil = np.zeros(n, dtype=np.float32)
-              ketuk = int(SR * 0.4)
+              ketuk = int(SR * 0.25)
               for i, mulai in enumerate(range(0, n, ketuk)):
                   a = akor[(i // 8) % 4]
-                  bunyi = nada(a[(0, 1, 2, 1)[i % 4]] * 2, 0.4, 0.035)
+                  taruh(hasil, nada(a[(0, 1, 2, 1, 2, 1, 0, 1)[i % 8]] * 2, 0.25, 0.03), mulai)
                   if i % 4 == 0:
-                      bunyi = bunyi + nada(a[0] / 2, 0.4, 0.07)
-                  akhir = min(n, mulai + len(bunyi))
-                  hasil[mulai:akhir] += bunyi[:akhir - mulai]
+                      taruh(hasil, nada(a[0] / 2, 0.5, 0.07), mulai)
+                      taruh(hasil, tendang(0.12), mulai)
+                  if i % 2 == 1:
+                      taruh(hasil, hihat(0.05), mulai)
               return hasil
 
           def suara_ai(folder, n, teks):
@@ -237,7 +298,7 @@ jobs:
               def tambah(level, jenis, judul, isi, ucapan=None, angka=None):
                   v = suara_ai(folder, len(adegan), ucapan) if ucapan else np.zeros(0, np.float32)
                   lama = max(len(v) / SR + 0.55, 1.0)
-                  adegan.append(dict(level=level, jenis=jenis, judul=judul, isi=isi, suara=v,
+                  adegan.append(dict(level=level, jenis=jenis, judul=judul, isi=isi, suara=v, narasi=ucapan or "",
                                      frame=int(lama * FPS), angka=angka))
 
               pembuka = f"{topik}, tapi tiap pertanyaan naik level."
@@ -250,26 +311,37 @@ jobs:
               akhir = "Kamu kuat sampai level berapa? Tulis di komentar."
               tambah(0, "akhir", "GILIRANMU", akhir, akhir)
 
-              # susun suara: narator, efek, musik
+              # suara: musik (merendah saat narator bicara) + narator + efek, lalu dijaga tidak pecah
               total = sum(a["frame"] for a in adegan)
-              campur = musik(total * SR // FPS)
-              posisi = 0
+              n = total * SR // FPS
+              bgm, sfx, posisi = musik(n), np.zeros(n, np.float32), 0
               for a in adegan:
                   awal = posisi * SR // FPS
-                  def tempel(bunyi, geser=0.0):
-                      m = awal + int(geser * SR)
-                      z = min(len(campur), m + len(bunyi))
-                      campur[m:z] += bunyi[:z - m]
-                  tempel(a["suara"], 0.12)
-                  if a["jenis"] == "hitung":
-                      tempel(nada(1500, 0.07, 0.35))
-                      tempel(nada(1000, 0.07, 0.25), 0.5)
-                  elif a["jenis"] == "tanya":
-                      for j, f in enumerate((523, 659, 784)):
-                          tempel(nada(f, 0.35, 0.22), j * 0.09)
-                  elif a["jenis"] == "tips":
-                      tempel(nada(1318, 0.5, 0.22))
+                  jenis = a["jenis"]
+                  if len(a["suara"]):
+                      bgm[awal:awal + a["frame"] * SR // FPS] *= 0.45
+                  taruh(sfx, a["suara"], awal + int(0.12 * SR))
+                  if jenis != "hitung" or a["angka"] == 3:
+                      taruh(sfx, desis(0.3, 0.3), awal)
+                  if jenis == "hitung":
+                      taruh(sfx, nada(1500, 0.07, 0.35), awal)
+                      taruh(sfx, nada(1000, 0.07, 0.25), awal + int(0.5 * SR))
+                      if a["angka"] == 1:
+                          taruh(sfx, nada(300, 0.4, 0.3), awal + int(0.75 * SR))
+                  elif jenis == "tanya":
+                      for j, fr in enumerate((523, 659, 784)):
+                          taruh(sfx, nada(fr, 0.35, 0.22), awal + int(j * 0.09 * SR))
+                      taruh(sfx, tendang(0.5), awal)
+                  elif jenis == "tips":
+                      taruh(sfx, nada(1318, 0.5, 0.22), awal)
+                  elif jenis == "akhir":
+                      for j, fr in enumerate((523, 659, 784, 1047)):
+                          taruh(sfx, nada(fr, 0.8, 0.2), awal + int(j * 0.12 * SR))
                   posisi += a["frame"]
+              campur = bgm + sfx
+              puncak = float(np.abs(campur).max())
+              if puncak > 0.9:
+                  campur *= 0.9 / puncak
               pcm = f"{folder}/audio.raw"
               (np.clip(campur, -1, 1) * 32767).astype(np.int16).tofile(pcm)
 
@@ -286,18 +358,18 @@ jobs:
                   level, jenis, v = a["level"], a["jenis"], a["suara"]
                   rambut, kacamata, kumis, mulut = TOKOH[level - 1 if level else 0]
                   warna = WARNA[level - 1] if level else WARNA[4]
-                  kata = len(a["isi"].split())
                   for f in range(a["frame"]):
                       t = f / FPS
                       img = dinding[level].copy()
                       g = ImageDraw.Draw(img)
-                      potong = v[max(0, int((t - 0.12) * SR)):max(0, int((t - 0.12) * SR)) + SR // FPS]
+                      mulai_s = max(0, int((t - 0.12) * SR))
+                      potong = v[mulai_s:mulai_s + SR // FPS]
                       buka = min(float(np.abs(potong).mean()) * 9, 1) if len(potong) else 0
                       if jenis == "tips":
-                          buka = 0  # yang bicara narator, bukan penanya
+                          buka = 0
                       kedip = (jalan % 77) < 4
                       napas = 4 * math.sin(jalan / 11)
-                      if level:  # penanya lain di samping
+                      if level:
                           for sx, idx in ((75, level % 5), (645, (level + 1) % 5)):
                               r2, k2, m2, mu2 = TOKOH[idx]
                               orang(g, sx, 450 + napas / 2, 0.55, gelapkan(WARNA[idx], 0.6), r2, k2, m2, mu2,
@@ -312,17 +384,23 @@ jobs:
                                     buka if idx == 2 else 0, (jalan + idx * 19) % 83 < 4)
                       kotak(g, -20, 650, 750, 45, "#8d5a36")
                       g.rectangle((0, 695, 720, 1280), fill="#6e4326")
+                      if jenis == "akhir":  # konfeti
+                          for i in range(70):
+                              cx = (i * 97 + 13 * math.sin(jalan / 9 + i)) % 720
+                              cy = (t * (240 + i % 5 * 60) + i * 61) % 1280
+                              g.rectangle((cx, cy, cx + 12, cy + 18), fill=WARNA[i % 5])
                       # kartu meluncur dari bawah
-                      geser = int((1 - halus(t / 0.3)) * 560) if not (jenis == "hitung" and a["angka"] < 3) else 0
-                      atas = 730 + geser
-                      g.rounded_rectangle((48, atas + 10, 688, atas + 440), 30, fill="#3d2414")
-                      g.rounded_rectangle((40, atas, 680, atas + 430), 30, fill="white")
-                      g.rounded_rectangle((40, atas, 680, atas + 92), 30, fill=warna)
-                      g.text((360, atas + 46), a["judul"], font=huruf(38), fill="white", anchor="mm",
+                      geser = int((1 - halus(t / 0.3)) * 520) if (jenis != "hitung" or a["angka"] == 3) else 0
+                      atas = 700 + geser
+                      g.rounded_rectangle((48, atas + 10, 688, atas + 310), 30, fill="#3d2414")
+                      g.rounded_rectangle((40, atas, 680, atas + 300), 30, fill="white")
+                      g.rounded_rectangle((40, atas, 680, atas + 80), 30, fill=warna)
+                      g.text((360, atas + 40), a["judul"], font=huruf(36), fill="white", anchor="mm",
                              stroke_width=1, stroke_fill="white")
-                      jumlah = kata if jenis == "hitung" else int(kata * min(1, max(0, t - 0.1) / max(0.5, len(v) / SR * 0.9))) + 1
-                      teks_kata(g, a["isi"], atas + 120, warna, min(jumlah, kata) if jenis != "hitung" else kata + 1)
-                      # tangan pelamar memegang CV
+                      teks_kartu(g, a["isi"], atas + 95)
+                      if a["narasi"]:
+                          subtitle(g, a["narasi"], t, len(v) / SR)
+                      # CV di tangan pelamar
                       g.rectangle((285, 1185, 435, 1280), fill="#f7f7f2", outline="#444444", width=4)
                       g.text((360, 1225), "CV", font=huruf(46), fill="#24408e", anchor="mm")
                       for x in (245, 425):
@@ -335,17 +413,27 @@ jobs:
                           for i in range(5):
                               g.rounded_rectangle((110 + i * 102, 140, 200 + i * 102, 162), 10,
                                                   fill=warna if i < level else "#4a4e69")
+                      if jenis == "tanya" and t < 1.0:  # papan LEVEL UP
+                          gb = int((1 - halus(t / 0.25)) * -700)
+                          if t > 0.8:
+                              gb = int(halus((t - 0.8) / 0.2) * 700)
+                          g.rounded_rectangle((120 + gb, 200, 600 + gb, 280), 20, fill="#ffd23f", outline="#171a2b", width=5)
+                          g.text((360 + gb, 240), "LEVEL UP!" if level > 1 else "MULAI!", font=huruf(50),
+                                 fill="#171a2b", anchor="mm", stroke_width=1, stroke_fill="#171a2b")
                       if jenis == "hitung":
                           rad = int(68 * (1 + 0.3 * (1 - halus(t / 0.25))))
-                          g.ellipse((600 - rad, 650 - rad, 600 + rad, 650 + rad), fill="#171a2b")
-                          g.arc((600 - rad, 650 - rad, 600 + rad, 650 + rad), -90, -90 + 360 * (1 - f / a["frame"]),
+                          g.ellipse((600 - rad, 640 - rad, 600 + rad, 640 + rad), fill="#171a2b")
+                          g.arc((600 - rad, 640 - rad, 600 + rad, 640 + rad), -90, -90 + 360 * (1 - f / a["frame"]),
                                 fill="#ffd23f", width=12)
-                          g.text((600, 650), str(a["angka"]), font=huruf(int(rad * 1.2)), fill="#ffd23f", anchor="mm")
-                      z = 1 + 0.05 * f / a["frame"]  # zoom pelan
-                      if jenis != "hitung":
-                          w, h = 720 / z, 1280 / z
-                          img = img.resize((720, 1280), Image.BILINEAR,
-                                           box=((720 - w) / 2, (1280 - h) / 2, (720 + w) / 2, (1280 + h) / 2))
+                          g.text((600, 640), str(a["angka"]), font=huruf(int(rad * 1.2)), fill="#ffd23f", anchor="mm")
+                      # zoom pelan + guncangan makin kuat di level tinggi
+                      z = 1.03 + 0.04 * f / a["frame"]
+                      amp = level * 1.8 * max(0, 1 - t / 0.45) if jenis == "tanya" else (5 if jenis == "hitung" and a["angka"] == 1 else 0)
+                      w, h = 720 / z, 1280 / z
+                      mx, my = (720 - w) / 2, (1280 - h) / 2
+                      ox = max(-mx, min(mx, amp * math.sin(jalan * 2.3)))
+                      oy = max(-my, min(my, amp * math.cos(jalan * 3.1)))
+                      img = img.resize((720, 1280), Image.BILINEAR, box=(mx + ox, my + oy, mx + ox + w, my + oy + h))
                       proses.stdin.write(img.tobytes())
                       jalan += 1
               proses.stdin.close()
