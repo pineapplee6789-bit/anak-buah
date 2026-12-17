@@ -2,7 +2,13 @@ name: Anak Buah
 on:
   workflow_dispatch:
   schedule:
-    - cron: "17 23 * * *"   # sekitar jam 06.17 WIB
+    - cron: "0 1 * * *"    # sekitar jam 08.00 WIB
+    - cron: "0 6 * * *"    # sekitar jam 13.00 WIB
+    - cron: "0 13 * * *"   # sekitar jam 20.00 WIB
+concurrency:
+  group: anak-buah-catatan
+  cancel-in-progress: false
+
 permissions:
   contents: write
 jobs:
@@ -468,6 +474,29 @@ jobs:
                   raise RuntimeError("ffmpeg gagal")
               return hasil
 
+          def buat_caption(judul, isi):
+              perintah = f"""Kamu admin media sosial konten video pendek berbahasa Indonesia.
+          Video berjudul: {judul}
+          Isi: {isi}
+          Tulis teks posting yang menarik. Balas persis format ini tanpa teks lain:
+          YOUTUBE JUDUL: (maksimal 70 karakter, ada kata kunci, boleh satu emoji)
+          YOUTUBE DESKRIPSI: (dua kalimat, lalu 5 hashtag, wajib ada #shorts)
+          TIKTOK: (satu kalimat pancingan lalu 5 sampai 6 hashtag yang sedang ramai dan relevan)
+          INSTAGRAM: (satu kalimat pancingan, satu baris ajakan komentar, lalu 8 hashtag relevan)
+          Aman untuk semua umur, tanpa SARA, tanpa janji palsu."""
+              for model in daftar_model()[:4]:
+                  r = requests.post(
+                      f"https://generativelanguage.googleapis.com/v1beta/{model}:generateContent",
+                      headers={"x-goog-api-key": KUNCI}, timeout=120,
+                      json={"contents": [{"parts": [{"text": perintah}]}]})
+                  if r.status_code == 200:
+                      bagian = r.json().get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                      teks = "".join(p.get("text", "") for p in bagian).replace("**", "").strip()
+                      if teks:
+                          return teks
+                  time.sleep(4)
+              return "(caption gagal dibuat, tulis sendiri ya Bos)"
+
           chat = cari_chat()
           try:
               topik, soal = buat_naskah()
@@ -477,6 +506,11 @@ jobs:
               with open(video, "rb") as f:
                   telegram("sendVideo", data={"chat_id": chat, "caption": keterangan[:1000],
                                               "supports_streaming": True}, files={"video": f})
+              try:
+                  teks_post = buat_caption(topik, " ".join(a for a, b in soal))
+              except Exception as e2:
+                  teks_post = f"(caption gagal: {str(e2)[:100]})"
+              telegram("sendMessage", data={"chat_id": chat, "text": ("Teks posting siap salin:\n\n" + teks_post)[:4000]})
               with open("riwayat.txt", "a") as f:
                   f.write(topik + "\n")
           except Exception as e:
@@ -488,5 +522,11 @@ jobs:
         run: |
           git config user.name "anak-buah"
           git config user.email "anak-buah@users.noreply.github.com"
-          for f in chat_id.txt riwayat.txt; do [ -f $f ] && git add $f; done
-          git diff --cached --quiet || (git commit -m "catatan anak buah" && git push)
+          for f in chat_id.txt riwayat.txt; do if [ -f $f ]; then git add $f; fi; done
+          if ! git diff --cached --quiet; then
+            git commit -m "catatan anak buah"
+            for i in 1 2 3; do
+              git pull --rebase -q && git push -q && break
+              sleep 5
+            done || true
+          fi
