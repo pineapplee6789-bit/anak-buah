@@ -792,6 +792,26 @@ jobs:
                   raise RuntimeError("ffmpeg gagal")
               return hasil
 
+          def catat_kantor(platform, divisi, judul, link):
+              # catat satu baris ke docs/uploads.json supaya halaman kantor ikut berubah
+              try:
+                  import json
+                  os.makedirs("docs", exist_ok=True)
+                  try:
+                      data = json.load(open("docs/uploads.json"))
+                      if not isinstance(data, list):
+                          data = []
+                  except Exception:
+                      data = []
+                  data.append({"platform": platform, "divisi": divisi, "judul": str(judul)[:140],
+                               "link": link if str(link).startswith("https://") else "",
+                               "ts": int(time.time() * 1000)})
+                  data = data[-200:]
+                  with open("docs/uploads.json", "w") as f:
+                      json.dump(data, f, ensure_ascii=False)
+              except Exception as e:
+                  print("catat_kantor gagal:", str(e)[:100])
+
           def ambil_ig(teks):
               m = re.search(r"INSTAGRAM\s*:\s*(.+)", teks, re.S)
               return (m.group(1).strip() if m else teks)[:2000]
@@ -845,6 +865,7 @@ jobs:
               with open(video, "rb") as f:
                   telegram("sendVideo", data={"chat_id": chat, "caption": keterangan[:1000],
                                               "supports_streaming": True}, files={"video": f})
+              catat_kantor("telegram", "humor", judul, "")
               try:
                   teks_post = buat_caption(judul, " ".join(a["narasi"] for a in adegan))
               except Exception as e2:
@@ -853,7 +874,8 @@ jobs:
               if os.environ.get("AUTO_UNGGAH", "").strip().lower() in ("ya", "true") and os.environ.get("IG_TOKEN"):
                   try:
                       hasil_ig = unggah_instagram(video, ambil_ig(teks_post))
-                      telegram("sendMessage", data={"chat_id": chat, "text": "Sudah naik ke Instagram: " + str(hasil_ig)})
+                      telegram("sendMessage", data={"chat_id": chat, "text": f"Sudah naik ke Instagram [humor | {judul}]: {hasil_ig}"})
+                      catat_kantor("instagram", "humor", judul, hasil_ig)
                   except Exception as e3:
                       pesan3 = str(e3).replace(os.environ.get("IG_TOKEN", "x"), "***")
                       telegram("sendMessage", data={"chat_id": chat, "text": "Gagal upload Instagram: " + pesan3[:700]})
@@ -869,7 +891,7 @@ jobs:
         run: |
           git config user.name "anak-buah"
           git config user.email "anak-buah@users.noreply.github.com"
-          for f in chat_id.txt riwayat_cerita.txt; do if [ -f $f ]; then git add $f; fi; done
+          for f in chat_id.txt riwayat_cerita.txt docs/uploads.json; do if [ -f $f ]; then git add $f; fi; done
           if ! git diff --cached --quiet; then
             git commit -m "catatan anak buah"
             for i in 1 2 3; do
