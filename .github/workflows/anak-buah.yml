@@ -1,6 +1,11 @@
 name: Anak Buah
 on:
   workflow_dispatch:
+    inputs:
+      unggah:
+        description: "Upload otomatis ke Instagram untuk jalan manual ini"
+        type: boolean
+        default: false
   schedule:
     - cron: "0 1 * * *"    # sekitar jam 08.00 WIB
     - cron: "0 6 * * *"    # sekitar jam 13.00 WIB
@@ -26,6 +31,9 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          AUTO_UNGGAH: ${{ (github.event_name == 'workflow_dispatch' && inputs.unggah && 'ya') || vars.AUTO_UPLOAD }}
         shell: python
         run: |
           import math, os, re, subprocess, tempfile, time
@@ -497,6 +505,50 @@ jobs:
                   time.sleep(4)
               return "(caption gagal dibuat, tulis sendiri ya Bos)"
 
+          def ambil_ig(teks):
+              m = re.search(r"INSTAGRAM\s*:\s*(.+)", teks, re.S)
+              return (m.group(1).strip() if m else teks)[:2000]
+
+          def unggah_instagram(video, caption):
+              tok = os.environ["IG_TOKEN"].strip()
+              uid = os.environ["IG_USER_ID"].strip()
+              ver = "v23.0"
+              auth = {"Authorization": "OAuth " + tok}
+              r = requests.post(f"https://graph.facebook.com/{ver}/{uid}/media", params={"upload_type": "resumable"},
+                                data={"media_type": "REELS", "caption": caption, "access_token": tok}, timeout=120)
+              if r.status_code != 200:
+                  raise RuntimeError(f"buat wadah {r.status_code}: {r.text[:300]}")
+              wadah = r.json()["id"]
+              ukuran = os.path.getsize(video)
+              with open(video, "rb") as f:
+                  r = requests.post(f"https://rupload.facebook.com/ig-api-upload/{ver}/{wadah}",
+                                    headers=dict(auth, offset="0", file_size=str(ukuran)), data=f, timeout=600)
+              if r.status_code != 200:
+                  raise RuntimeError(f"kirim video {r.status_code}: {r.text[:300]}")
+              status = ""
+              for _ in range(40):
+                  r = requests.get(f"https://graph.facebook.com/{ver}/{wadah}", params={"fields": "status_code,status"},
+                                   headers=auth, timeout=60)
+                  status = r.json().get("status_code", "")
+                  if status == "FINISHED":
+                      break
+                  if status in ("ERROR", "EXPIRED"):
+                      raise RuntimeError("Instagram menolak video: " + str(r.json())[:300])
+                  time.sleep(10)
+              if status != "FINISHED":
+                  raise RuntimeError("Instagram belum selesai memproses video")
+              r = requests.post(f"https://graph.facebook.com/{ver}/{uid}/media_publish", data={"creation_id": wadah},
+                                headers=auth, timeout=120)
+              if r.status_code != 200:
+                  raise RuntimeError(f"terbitkan {r.status_code}: {r.text[:300]}")
+              media = r.json().get("id", "")
+              try:
+                  p = requests.get(f"https://graph.facebook.com/{ver}/{media}", params={"fields": "permalink"},
+                                   headers=auth, timeout=60).json().get("permalink")
+              except Exception:
+                  p = None
+              return p or f"id {media}"
+
           chat = cari_chat()
           try:
               topik, soal = buat_naskah()
@@ -511,6 +563,14 @@ jobs:
               except Exception as e2:
                   teks_post = f"(caption gagal: {str(e2)[:100]})"
               telegram("sendMessage", data={"chat_id": chat, "text": ("Teks posting siap salin:\n\n" + teks_post)[:4000]})
+              if os.environ.get("AUTO_UNGGAH", "").strip().lower() in ("ya", "true") and os.environ.get("IG_TOKEN"):
+                  try:
+                      hasil_ig = unggah_instagram(video, ambil_ig(teks_post))
+                      telegram("sendMessage", data={"chat_id": chat, "text": "Sudah naik ke Instagram: " + str(hasil_ig)})
+                  except Exception as e3:
+                      pesan3 = str(e3).replace(os.environ.get("IG_TOKEN", "x"), "***")
+                      telegram("sendMessage", data={"chat_id": chat, "text": "Gagal upload Instagram: " + pesan3[:700]})
+
               with open("riwayat.txt", "a") as f:
                   f.write(topik + "\n")
           except Exception as e:
