@@ -2,7 +2,13 @@ name: Cerita Humor
 on:
   workflow_dispatch:
   schedule:
-    - cron: "20 5 * * *"   # sekitar jam 12.20 WIB
+    - cron: "0 0 * * *"    # sekitar jam 07.00 WIB
+    - cron: "0 5 * * *"    # sekitar jam 12.00 WIB
+    - cron: "0 12 * * *"   # sekitar jam 19.00 WIB
+concurrency:
+  group: anak-buah-catatan
+  cancel-in-progress: false
+
 permissions:
   contents: write
 jobs:
@@ -218,6 +224,30 @@ jobs:
                   if i % 2 == 1:
                       taruh(hasil, hihat(0.05), mulai)
               return hasil
+
+          def buat_caption(judul, isi):
+              perintah = f"""Kamu admin media sosial konten video pendek berbahasa Indonesia.
+          Video berjudul: {judul}
+          Isi: {isi}
+          Tulis teks posting yang menarik. Balas persis format ini tanpa teks lain:
+          YOUTUBE JUDUL: (maksimal 70 karakter, ada kata kunci, boleh satu emoji)
+          YOUTUBE DESKRIPSI: (dua kalimat, lalu 5 hashtag, wajib ada #shorts)
+          TIKTOK: (satu kalimat pancingan lalu 5 sampai 6 hashtag yang sedang ramai dan relevan)
+          INSTAGRAM: (satu kalimat pancingan, satu baris ajakan komentar, lalu 8 hashtag relevan)
+          Aman untuk semua umur, tanpa SARA, tanpa janji palsu."""
+              for model in daftar_model()[:4]:
+                  r = requests.post(
+                      f"https://generativelanguage.googleapis.com/v1beta/{model}:generateContent",
+                      headers={"x-goog-api-key": KUNCI}, timeout=120,
+                      json={"contents": [{"parts": [{"text": perintah}]}]})
+                  if r.status_code == 200:
+                      bagian = r.json().get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                      teks = "".join(p.get("text", "") for p in bagian).replace("**", "").strip()
+                      if teks:
+                          return teks
+                  time.sleep(4)
+              return "(caption gagal dibuat, tulis sendiri ya Bos)"
+
 
           def pilih(nilai, daftar, cadangan):
               n = re.sub(r"[^a-z_]", "", nilai.lower().replace(" ", "_"))
@@ -582,6 +612,30 @@ jobs:
               f = f1 + (f2 - f1) * t / lama
               return (keras * np.sin(2 * np.pi * np.cumsum(f) / SR) * np.minimum(1, (lama - t) * 8)).astype(np.float32)
 
+          def lapis_efek(img, jalan, cepat, panik):
+              from PIL import ImageFilter
+              ov = Image.new("RGBA", (720, 1280), (0, 0, 0, 0))
+              d = ImageDraw.Draw(ov)
+              for k in range(22):
+                  px = (k * 97 + jalan * 0.35 * (1 + k % 3)) % 720
+                  py = (k * 173 - jalan * 0.8 * (1 + k % 2)) % 1280
+                  rr = 2 + k % 3
+                  d.ellipse((px - rr, py - rr, px + rr, py + rr), fill=(255, 255, 255, 70))
+              if cepat or panik:
+                  for k in range(26):
+                      a = math.radians(k * 360 / 26 + jalan * 2)
+                      r1, r2 = 360 + 20 * (k % 3), 760
+                      d.line((360 + r1 * math.cos(a), 640 + r1 * 1.4 * math.sin(a), 360 + r2 * math.cos(a), 640 + r2 * 1.4 * math.sin(a)),
+                             fill=(255, 255, 255, 55 if cepat else 35), width=3 + k % 3)
+              return Image.alpha_composite(img.convert("RGBA"), ov).convert("RGB")
+
+          def bayangan(img, cx, cy, lebar):
+              from PIL import ImageFilter
+              m = Image.new("L", (720, 1280), 0)
+              ImageDraw.Draw(m).ellipse((cx - lebar, cy - 28, cx + lebar, cy + 28), fill=150)
+              m = m.filter(ImageFilter.GaussianBlur(14))
+              img.paste((10, 10, 20), mask=m)
+
           def buat_video(judul, cerita):
               folder = tempfile.mkdtemp()
               pak = random.Random(judul)
@@ -656,6 +710,7 @@ jobs:
                   stdin=subprocess.PIPE)
               dinding = {l: ruang(l) for l in LOKASI + ["cta"]}
               jalan = 0
+              terakhir = None
               for urut, a in enumerate(adegan):
                   v = a["suara"]
                   for f in range(a["frame"]):
@@ -684,7 +739,9 @@ jobs:
                               g.rounded_rectangle((fpos - 70, 1000 - 70, fpos + 70, 1000 - 25), 10, fill="#171a2b")
                               g.text((fpos, 1000 - 48), nama, font=huruf(28), fill="white", anchor="mm")
                           tetes = a["efek"] == "keringat"
-                          pelaku(g, 360, 430 + napas, 1.0, baju, rambut, a["ekspresi"], buka, kedip, kacamata, kumis, t, tetes, gaya)
+                          bayangan(img, 360, 915, 190)
+                          g = ImageDraw.Draw(img)
+                          pelaku(g, 360, 430 + napas - 9 * buka, 1.0, baju, rambut, a["ekspresi"], buka, kedip, kacamata, kumis, t, tetes, gaya)
                           benda(g, a["properti"], t)
                           if a["efek"] == "sensor":
                               miring(img, "SENSOR", 54, "#111111", -10, (360, 800), latar="#ffd23f")
@@ -715,6 +772,11 @@ jobs:
                       img = img.resize((720, 1280), Image.BILINEAR, box=(kiri, atas, kiri + w, atas + h))
                       if a["efek"] == "flash" and t < 0.25:
                           img = Image.blend(img, Image.new("RGB", (720, 1280), "white"), 1 - t / 0.25)
+                      img = lapis_efek(img, jalan, a["efek"] in ("zoom", "getar", "flash"), a["ekspresi"] == "panik")
+                      if terakhir is not None and f < 5:
+                          img = Image.blend(terakhir, img, (f + 1) / 6)
+                      if f == a["frame"] - 1:
+                          terakhir = img.copy()
                       proses.stdin.write(img.tobytes())
                       jalan += 1
               proses.stdin.close()
@@ -731,6 +793,11 @@ jobs:
               with open(video, "rb") as f:
                   telegram("sendVideo", data={"chat_id": chat, "caption": keterangan[:1000],
                                               "supports_streaming": True}, files={"video": f})
+              try:
+                  teks_post = buat_caption(judul, " ".join(a["narasi"] for a in adegan))
+              except Exception as e2:
+                  teks_post = f"(caption gagal: {str(e2)[:100]})"
+              telegram("sendMessage", data={"chat_id": chat, "text": ("Teks posting siap salin:\n\n" + teks_post)[:4000]})
               with open("riwayat_cerita.txt", "a") as f:
                   f.write(judul + "\n")
           except Exception as e:
@@ -742,5 +809,11 @@ jobs:
         run: |
           git config user.name "anak-buah"
           git config user.email "anak-buah@users.noreply.github.com"
-          for f in chat_id.txt riwayat_cerita.txt; do [ -f $f ] && git add $f; done
-          git diff --cached --quiet || (git commit -m "catatan anak buah" && git push)
+          for f in chat_id.txt riwayat_cerita.txt; do if [ -f $f ]; then git add $f; fi; done
+          if ! git diff --cached --quiet; then
+            git commit -m "catatan anak buah"
+            for i in 1 2 3; do
+              git pull --rebase -q && git push -q && break
+              sleep 5
+            done || true
+          fi
