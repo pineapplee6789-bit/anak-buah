@@ -6,6 +6,9 @@ on:
         description: "Upload otomatis ke Instagram untuk jalan manual ini"
         type: boolean
         default: false
+  schedule:
+    - cron: "0 9 * * *"    # sekitar jam 16.00 WIB
+    - cron: "0 15 * * *"   # sekitar jam 22.00 WIB
 concurrency:
   group: anak-buah-catatan
   cancel-in-progress: false
