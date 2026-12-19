@@ -32,6 +32,10 @@ jobs:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           IG_TOKEN: ${{ secrets.IG_TOKEN }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          YT_PRIVASI: ${{ vars.YT_PRIVASI }}
           AUTO_UNGGAH: ${{ (github.event_name == 'workflow_dispatch' && inputs.unggah && 'ya') || vars.AUTO_UPLOAD }}
         shell: python
         run: |
@@ -1173,6 +1177,42 @@ jobs:
                   p = None
               return p or f"id {media}"
 
+
+          def ambil_yt(teks, judul):
+              j = re.search(r"YOUTUBE JUDUL\s*:\s*(.+)", teks)
+              d = re.search(r"YOUTUBE DESKRIPSI\s*:\s*(.+?)(?:\n\s*TIKTOK\s*:|\n\s*INSTAGRAM\s*:|$)", teks, re.S)
+              jd = (j.group(1).strip() if j else judul)[:95]
+              ds = (d.group(1).strip() if d else judul)[:4000]
+              if "#shorts" not in ds.lower():
+                  ds += "\n#shorts"
+              return jd, ds
+
+          def unggah_youtube(video, judul, deskripsi):
+              r = requests.post("https://oauth2.googleapis.com/token", data={
+                  "client_id": os.environ["YT_CLIENT_ID"].strip(), "client_secret": os.environ["YT_CLIENT_SECRET"].strip(),
+                  "refresh_token": os.environ["YT_REFRESH_TOKEN"].strip(), "grant_type": "refresh_token"}, timeout=60)
+              if r.status_code != 200:
+                  raise RuntimeError(f"minta izin YouTube {r.status_code}: {r.text[:300]}")
+              akses = {"Authorization": "Bearer " + r.json()["access_token"]}
+              privasi = (os.environ.get("YT_PRIVASI") or "private").strip().lower()
+              if privasi not in ("private", "unlisted", "public"):
+                  privasi = "private"
+              badan = {"snippet": {"title": judul, "description": deskripsi, "categoryId": "24"},
+                       "status": {"privacyStatus": privasi, "selfDeclaredMadeForKids": False}}
+              r = requests.post("https://www.googleapis.com/upload/youtube/v3/videos",
+                                params={"uploadType": "resumable", "part": "snippet,status"},
+                                headers=dict(akses, **{"X-Upload-Content-Type": "video/mp4",
+                                                        "X-Upload-Content-Length": str(os.path.getsize(video))}),
+                                json=badan, timeout=120)
+              if r.status_code != 200:
+                  raise RuntimeError(f"buka unggahan YouTube {r.status_code}: {r.text[:300]}")
+              alamat = r.headers["Location"]
+              with open(video, "rb") as f:
+                  r = requests.put(alamat, data=f, headers=dict(akses, **{"Content-Type": "video/mp4"}), timeout=900)
+              if r.status_code not in (200, 201):
+                  raise RuntimeError(f"kirim video YouTube {r.status_code}: {r.text[:300]}")
+              return f"https://youtube.com/shorts/{r.json()['id']} (status: {privasi})"
+
           chat = cari_chat()
           try:
               judul, adegan = buat_naskah()
@@ -1204,6 +1244,27 @@ jobs:
                   except Exception as e3:
                       pesan3 = str(e3).replace(os.environ.get("IG_TOKEN", "x"), "***")
                       telegram("sendMessage", data={"chat_id": chat, "text": "Gagal upload Instagram: " + pesan3[:700]})
+              if os.environ.get("AUTO_UNGGAH", "").strip().lower() in ("ya", "true") and os.environ.get("YT_REFRESH_TOKEN"):
+                  try:
+                      yj, yd = ambil_yt(teks_post, judul)
+                      hasil_yt = None
+                      for coba in range(2):
+                          try:
+                              hasil_yt = unggah_youtube(video, yj, yd)
+                              break
+                          except Exception as e5:
+                              if coba == 1:
+                                  raise
+                              time.sleep(20)
+                      telegram("sendMessage", data={"chat_id": chat, "text": f"Sudah naik ke YouTube [sekolah | {judul}]: {hasil_yt}"})
+                      catat_kantor("youtube", "sekolah", judul, hasil_yt.split(" ")[0])
+                  except Exception as e6:
+                      pesan6 = str(e6)
+                      for rahasia in ("YT_CLIENT_SECRET", "YT_REFRESH_TOKEN", "YT_CLIENT_ID"):
+                          if os.environ.get(rahasia):
+                              pesan6 = pesan6.replace(os.environ[rahasia].strip(), "***")
+                      telegram("sendMessage", data={"chat_id": chat, "text": "Gagal upload YouTube: " + pesan6[:700]})
+
 
               with open("riwayat_sekolah.txt", "a") as f:
                   f.write(judul + "\n")
