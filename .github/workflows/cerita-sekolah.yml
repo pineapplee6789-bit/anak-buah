@@ -7,8 +7,8 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: "0 9 * * *"    # sekitar jam 16.00 WIB
-    - cron: "0 15 * * *"   # sekitar jam 22.00 WIB
+    - cron: "30 4 * * *"    # sekitar jam 11.30 WIB, unggah sekitar 12.00
+    - cron: "45 11 * * *"    # sekitar jam 18.45 WIB, unggah sekitar 19.15
 concurrency:
   group: anak-buah-catatan
   cancel-in-progress: false
@@ -25,6 +25,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg
+          sudo apt-get install -y -qq fonts-montserrat fonts-lato || true
           pip install -q gtts edge-tts pillow requests numpy
       - name: Kerjakan video
         env:
@@ -301,31 +302,42 @@ jobs:
                       return d
               return cadangan
 
+          EPISODE = dict(n=1)
+          PEMERAN_TOKOH = [dict(nama="Rani", jenis="cewek", sifat="Ceroboh"),
+                           dict(nama="Doni", jenis="cowok", sifat="Pemberani"),
+                           dict(nama="Bu Sari", jenis="guru", sifat="Sabar")]
+          PEMERAN_HEWAN = [dict(nama="Mochi", jenis="kucing", pemilik=1),
+                           dict(nama="Bubur", jenis="kura_kura", pemilik=2)]
+
           def buat_naskah():
               riwayat = open("riwayat_sekolah.txt").read().splitlines() if os.path.exists("riwayat_sekolah.txt") else []
-              tema = random.choice(TEMA_SEKOLAH)
+              konteks, tema, part = konteks_alur("sekolah", TEMA_SEKOLAH)
+              EPISODE["n"] = part
               perintah = f"""Kamu penulis cerita pendek lucu untuk video animasi vertikal berbahasa Indonesia tentang anak sekolah dan hewan peliharaan yang menggemaskan.
-          Tema: {tema}. Buat situasi yang spesifik dan berbeda dari judul-judul ini: {riwayat[-30:]}
+          Tema serial: {tema}. Judul yang sudah pernah dipakai (jangan diulang): {riwayat[-30:]}
           Aturan: aman untuk semua umur, tanpa SARA, tanpa kata kasar, tanpa merek dan tanpa nama orang terkenal. Hewan hanya hewan biasa yang lucu dan tidak berbicara.
-          Alur: perkenalan tokoh dan hewan, masalah kecil, makin heboh, lalu akhir manis atau lucu yang mengejutkan (punchline di adegan terakhir).
+          Alur tiap episode: masalah kecil, makin heboh, lalu akhir manis atau lucu yang mengejutkan (punchline di adegan terakhir).
+          Ini serial dengan pemeran tetap, jadi SELALU pakai tokoh dan hewan ini (nomornya tetap):
+          Tokoh 1: Rani, anak perempuan yang ceroboh tapi baik hati, pemilik kucing Mochi.
+          Tokoh 2: Doni, anak laki-laki pemberani, pemilik kura-kura Bubur.
+          Tokoh 3: Bu Sari, guru yang sabar.
+          Hewan 1: Mochi (kucing, milik Rani). Hewan 2: Bubur (kura-kura, milik Doni).
+          {konteks}
+          Boleh menyinggung kebiasaan khas tokoh (Rani suka ceroboh, Doni suka nekat).
           Balas tanpa teks lain dengan format ini:
           JUDUL: judul singkat yang bikin penasaran (maksimal 7 kata)
-          TOKOH1: nama | jenis | sifat
-          TOKOH2: nama | jenis | sifat
-          TOKOH3: nama | jenis | sifat   (boleh dihapus kalau tidak perlu)
-          HEWAN1: nama hewan | jenis hewan | nomor pemilik
-          HEWAN2: nama hewan | jenis hewan | nomor pemilik   (boleh dihapus kalau tidak perlu)
           lalu tepat 10 baris adegan, tiap baris 7 bagian dipisah tanda | dengan urutan:
           lokasi | tokoh | hewan | ekspresi | efek | pembicara | narasi
-          Pilihan jenis tokoh: cowok, cewek, guru. sifat: satu kata (Pemberani, Pemalu, Rajin, Ceroboh, Sabar, dan sebagainya).
-          Pilihan jenis hewan: kucing, kelinci, kura_kura, bebek, anjing, hamster.
-          Pilihan lokasi: kelas, halaman, kantin, lorong, kamar
           tokoh = nomor tokoh yang tampil di adegan itu, contoh 1 atau 1,2 (paling banyak 3).
           hewan = nomor hewan yang tampil, contoh 1 atau 1,2, atau tidak.
           Pilihan ekspresi: biasa, kaget, panik, senang, sedih, marah, malu, capek
           Pilihan efek: tidak, getar, zoom, lompat, hati, flash
           pembicara = narator, atau nomor tokoh yang bicara langsung (harus ada di kolom tokoh adegan itu). Buat minimal 5 adegan dialog langsung, sisanya narator.
-          narasi: satu kalimat santai bahasa Indonesia, 8 sampai 16 kata, dibaca pembicara, cocok dengan gambar adegannya."""
+          narasi: satu kalimat santai bahasa Indonesia, 8 sampai 16 kata, dibaca pembicara, cocok dengan gambar adegannya.
+          RINGKASAN: dua kalimat tentang apa yang terjadi di episode ini
+          BERSAMBUNG: satu kalimat tentang kejadian atau petunjuk yang menggantung untuk episode berikutnya
+          (dua baris itu ditulis setelah baris adegan terakhir)
+          """
               galat = "tidak ada model"
               for model in daftar_model()[:5]:
                   r = requests.post(
@@ -339,20 +351,8 @@ jobs:
                   bagian = r.json().get("candidates", [{}])[0].get("content", {}).get("parts", [])
                   teks = "".join(p.get("text", "") for p in bagian).replace("**", "")
                   judul = re.search(r"JUDUL\s*:\s*(.+)", teks)
-                  tokoh, hewan = {}, {}
-                  for m in re.finditer(r"^\W*TOKOH\s*(\d)\s*:\s*(.+)$", teks, re.M):
-                      x = [s.strip() for s in m.group(2).split("|")]
-                      if len(x) >= 2:
-                          tokoh[int(m.group(1))] = dict(nama=re.sub(r"[^\w\s.\-]", "", x[0])[:14].strip() or "Anak",
-                                                        jenis=norm(x[1], ["cowok", "cewek", "guru"], "cowok"),
-                                                        sifat=re.sub(r"[^\w\s]", "", x[2] if len(x) > 2 else "Ceria")[:14].strip() or "Ceria")
-                  for m in re.finditer(r"^\W*HEWAN\s*(\d)\s*:\s*(.+)$", teks, re.M):
-                      x = [s.strip() for s in m.group(2).split("|")]
-                      if len(x) >= 2:
-                          pem = re.findall(r"\d", x[2]) if len(x) > 2 else []
-                          hewan[int(m.group(1))] = dict(nama=re.sub(r"[^\w\s.\-]", "", x[0])[:14].strip() or "Pipi",
-                                                        jenis=norm(x[1], JENIS, "kucing"),
-                                                        pemilik=int(pem[0]) if pem else 1)
+                  tokoh = {i + 1: dict(t) for i, t in enumerate(PEMERAN_TOKOH)}
+                  hewan = {i + 1: dict(h) for i, h in enumerate(PEMERAN_HEWAN)}
                   adegan, lokasi_lalu = [], "kelas"
                   for b in teks.splitlines():
                       x = [s.strip() for s in b.split("|")]
@@ -372,6 +372,7 @@ jobs:
                       adegan.append(dict(lokasi=lokasi_lalu, tokoh=tk, hewan=hw, ekspresi=norm(x[3], EKSPRESI, "biasa"),
                                          efek=norm(x[4], EFEK, "tidak"), pembicara=pm, narasi=narasi))
                   if judul and tokoh and hewan and len(adegan) >= 8:
+                      ALUR.update(ambil_alur(teks))
                       CAST["tokoh"] = [tokoh[k] for k in sorted(tokoh)]
                       CAST["hewan"] = [hewan[k] for k in sorted(hewan)]
                       urut_t, urut_h = sorted(tokoh), sorted(hewan)
@@ -381,7 +382,7 @@ jobs:
                           a["pembicara"] = urut_t.index(a["pembicara"]) + 1 if a["pembicara"] else 0
                       for h in CAST["hewan"]:
                           h["pemilik"] = urut_t.index(h["pemilik"]) if h["pemilik"] in urut_t else 0
-                      return re.sub(r"[^\w\s,.?!'\-:;%]", "", judul.group(1)).strip(), adegan[:10]
+                      return re.sub(r"[^\w\s,.?!'\-:;%]", "", judul.group(1)).strip() + f" (Part {part}/4)", adegan[:10]
                   galat = f"{model}: format cerita salah"
               raise RuntimeError(f"Gemini gagal. {galat}")
 
@@ -755,113 +756,326 @@ jobs:
               for yy in (y0 + 40, y0 + 95, y0 + 170, y0 + 270, y0 + 400):
                   v.line([(0, yy), (720, yy)], c, 2)
 
+          # ---------- huruf tebal, teks bergaya, stiker komik ----------
+          def cari_huruf_tebal():
+              for q in ("Montserrat:style=ExtraBold", "Montserrat:style=Bold", "Lato:style=Black", "Lato:style=Heavy",
+                        "Open Sans:style=ExtraBold", "Fira Sans:style=Black", "DejaVu Sans:style=Bold", "Liberation Sans:style=Bold"):
+                  try:
+                      o = subprocess.run(["fc-match", "-f", "%{family}|%{file}", q], capture_output=True, text=True, timeout=10).stdout
+                      fam, berkas = o.split("|", 1)
+                      if q.split(":")[0].lower() in fam.lower() and os.path.exists(berkas):
+                          return berkas
+                  except Exception:
+                      pass
+              return None
+
+          BERKAS_TEBAL = cari_huruf_tebal()
+          _HT = {}
+
+          def tebal(n):
+              n = max(8, int(n))
+              if n not in _HT:
+                  f = None
+                  if BERKAS_TEBAL:
+                      try:
+                          f = ImageFont.truetype(BERKAS_TEBAL, n)
+                          try:
+                              f.set_variation_by_name("ExtraBold")
+                          except Exception:
+                              pass
+                      except Exception:
+                          f = None
+                  _HT[n] = f or huruf(n)
+              return _HT[n]
+
+          def ease_back(p):
+              p = min(max(p, 0.0), 1.0)
+              c1 = 1.70158
+              return 1 + (c1 + 1) * (p - 1) ** 3 + c1 * (p - 1) ** 2
+
+          def teks_tebal(img, teks, cx, cy, ukuran, isi="#ffffff", tepi="#0b1020", tt=10, rot=0, bayang=True):
+              f = tebal(ukuran)
+              tw = int(f.getlength(teks)) + tt * 2 + 40
+              th = int(ukuran * 1.7) + tt * 2 + 40
+              lay = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
+              d = ImageDraw.Draw(lay)
+              if bayang:
+                  d.text((tw / 2, th / 2 + ukuran * 0.08), teks, font=f, fill=(0, 0, 0, 130), anchor="mm", stroke_width=tt, stroke_fill=(0, 0, 0, 130))
+              d.text((tw / 2, th / 2), teks, font=f, fill=isi, anchor="mm", stroke_width=tt, stroke_fill=tepi)
+              if rot:
+                  lay = lay.rotate(rot, resample=Image.BICUBIC, expand=True)
+              img.paste(lay, (int(cx - lay.width / 2), int(cy - lay.height / 2)), lay)
+
+          def stiker(img, teks, cx, cy, warna, t, rot):
+              p = t / 0.38
+              if p <= 0:
+                  return
+              s = ease_back(p)
+              if s < 0.05:
+                  return
+              lay = Image.new("RGBA", (460, 380), (0, 0, 0, 0))
+              d = ImageDraw.Draw(lay)
+              pts = []
+              for k in range(28):
+                  a = math.pi * 2 * k / 28
+                  r = 1.0 if k % 2 == 0 else 0.76
+                  pts.append((230 + 214 * r * math.cos(a), 190 + 168 * r * math.sin(a)))
+              d.polygon([(230 + (x - 230) * 1.07, 190 + (y - 190) * 1.07) for x, y in pts], fill="#ffffff")
+              d.polygon(pts, fill=warna)
+              f = tebal(84 if len(teks) < 7 else 66)
+              d.text((230, 196), teks, font=f, fill="#ffffff", anchor="mm", stroke_width=8, stroke_fill="#14182b")
+              lay = lay.rotate(rot, resample=Image.BICUBIC, expand=True)
+              lay = lay.resize((max(1, int(lay.width * s * 0.85)), max(1, int(lay.height * s * 0.85))), Image.LANCZOS)
+              img.paste(lay, (int(cx - lay.width / 2), int(cy - lay.height / 2)), lay)
+
+          # ---------- latar ruangan: lebih detail ----------
+          def jendela(v, x0, y0, x1, y1, bingkai="#f4f0e6", kaca1="#7cc8ff", kaca2="#e1f4ff"):
+              v.rect(x0 - 6, y0 - 6, x1 + 6, y1 + 6, bingkai, 5)
+              v.grad(x0, y0, x1, y1, kaca1, kaca2)
+              v.poly([(x0 + (x1 - x0) * 0.1, y1), (x0 + (x1 - x0) * 0.42, y0), (x0 + (x1 - x0) * 0.58, y0), (x0 + (x1 - x0) * 0.26, y1)], trg(kaca2, 0.55))
+              v.line([((x0 + x1) / 2, y0), ((x0 + x1) / 2, y1)], bingkai, 5)
+              v.line([(x0, (y0 + y1) / 2), (x1, (y0 + y1) / 2)], bingkai, 5)
+
+          def pohon(v, x, y, s=1.0):
+              v.rect(x - 16 * s, y - 230 * s, x + 16 * s, y, "#7a4a21")
+              v.rect(x + 2 * s, y - 230 * s, x + 16 * s, y, "#5d3718")
+              for dx, dy, r, c in ((0, -330, 150, "#2f9a4a"), (-90, -270, 110, "#3aa857"), (95, -275, 115, "#2c8f45"), (0, -400, 110, "#48b863"), (-30, -330, 80, "#5ccb76")):
+                  v.oval(x + (dx - r) * s, y + (dy - r * 0.85) * s, x + (dx + r) * s, y + (dy + r * 0.85) * s, c)
+
+          def semak(v, x0, x1, y, tinggi=70, warna="#3d9d4d"):
+              n = max(2, int((x1 - x0) / 52))
+              for i in range(n):
+                  cx = x0 + (x1 - x0) * (i + 0.5) / n
+                  v.oval(cx - 44, y - tinggi, cx + 44, y + 10, gl(warna, 0.12) if i % 2 else warna)
+              for i in range(int((x1 - x0) / 26)):
+                  fx = x0 + 13 + i * 26 + (i * 7) % 10
+                  v.oval(fx - 4, y - tinggi * 0.6 - (i * 11) % 24, fx + 4, y - tinggi * 0.6 - (i * 11) % 24 + 8, ["#ff5c8a", "#ffd23f", "#ffffff"][i % 3])
+
+          def rak_buku(v, x0, y0, x1, y1):
+              v.rect(x0, y0, x1, y1, "#8a5a33", 4)
+              tinggi = (y1 - y0) / 4
+              for r in range(4):
+                  ya = y0 + 6 + r * tinggi
+                  v.rect(x0 + 6, ya, x1 - 6, ya + tinggi - 8, "#5d3a1d")
+                  x = x0 + 10
+                  i = 0
+                  while x < x1 - 20:
+                      w = 10 + (i * 7 + r * 3) % 13
+                      h = tinggi - 18 - (i * 5 + r) % 16
+                      v.rect(x, ya + tinggi - 8 - h, x + w, ya + tinggi - 8, ["#e63946", "#2a9d8f", "#f4a261", "#457b9d", "#ffd23f", "#9b5de5"][(i + r) % 6])
+                      x += w + 2
+                      i += 1
+
           def gambar_latar(lokasi):
               v = Kv(720, 1280)
               if lokasi == "kelas":
-                  v.grad(0, 0, 720, 720, "#efe6d2", "#e0d2b2")
-                  v.rect(0, 650, 720, 720, "#c8b287")
-                  v.grad(0, 720, 720, 1280, "#d2a96b", "#a07840")
-                  lantai_garis(v, 720, "#93703d")
-                  v.rect(112, 204, 608, 456, "#7a5230", 10)
-                  v.rect(126, 218, 594, 442, "#2f7d4f", 4)
-                  for i, (a, b) in enumerate(((160, 430), (160, 360), (160, 300))):
-                      v.line([(a, 270 + i * 50), (b, 270 + i * 50)], "#e8f5ec", 5)
-                  v.teks(360, 250, "HARI INI", 34, "#f3ffe9")
-                  v.rect(150, 424, 270, 436, "#f5f5f5", 3)
-                  v.oval(596, 80, 686, 170, "#ece8e0")
-                  v.oval(604, 88, 678, 162, "#ffffff")
-                  v.line([(641, 125), (641, 98)], "#222222", 4)
-                  v.line([(641, 125), (660, 134)], "#222222", 4)
-                  v.rect(16, 120, 100, 340, "#7a5230", 4)
-                  v.rect(24, 128, 92, 332, "#9ad7ff")
-                  v.line([(58, 128), (58, 332)], "#7a5230", 4)
-                  v.line([(24, 230), (92, 230)], "#7a5230", 4)
-                  meja(v, 150, 905, 0.62)
-                  meja(v, 570, 905, 0.62)
-                  meja(v, 70, 1110, 1.0)
-                  meja(v, 650, 1110, 1.0)
+                  v.grad(0, 0, 720, 600, "#f6ecd2", "#ead9b5")
+                  v.rect(0, 0, 720, 74, "#efe9da")
+                  v.rect(0, 74, 720, 84, "#cfc6b0")
+                  for lx in (110, 360, 610):
+                      v.rect(lx - 70, 22, lx + 70, 50, "#ffffff", 6)
+                      v.oval(lx - 120, 40, lx + 120, 110, "#fff6cf")
+                      v.rect(lx - 70, 22, lx + 70, 50, "#ffffff", 6)
+                  v.rect(0, 560, 720, 740, "#5e9fc2")
+                  v.rect(0, 556, 720, 576, "#efe3c4")
+                  for x in range(0, 720, 48):
+                      v.line([(x, 576), (x, 740)], gl("#5e9fc2", 0.12), 2)
+                  v.grad(0, 740, 720, 1280, "#d9ae70", "#a67b44")
+                  lantai_garis(v, 740, "#946c39")
+                  v.rect(104, 188, 616, 468, "#7a5230", 12)
+                  v.rect(118, 202, 602, 454, "#2c7a4d", 6)
+                  v.grad(118, 202, 602, 454, "#2f8556", "#28704a")
+                  v.teks(360, 256, "HARI INI", 40, "#f3ffe9")
+                  v.line([(170, 300), (330, 300)], "#e8f5ec", 5)
+                  v.line([(170, 340), (300, 340)], "#e8f5ec", 5)
+                  v.teks(450, 330, "1 + 2 = 3", 38, "#f3ffe9")
+                  v.oval(470, 366, 540, 436, "#ffe27a")
+                  for a in range(8):
+                      ang = a * math.pi / 4
+                      v.line([(505 + 42 * math.cos(ang), 401 + 42 * math.sin(ang)), (505 + 58 * math.cos(ang), 401 + 58 * math.sin(ang))], "#ffe27a", 4)
+                  v.rect(160, 446, 560, 462, "#9a6a3d", 3)
+                  v.rect(190, 438, 260, 450, "#ffffff", 3)
+                  v.oval(318, 66, 402, 150, "#3b3f4d")
+                  v.oval(324, 72, 396, 144, "#ffffff")
+                  v.line([(360, 108), (360, 82)], "#222222", 4)
+                  v.line([(360, 108), (382, 118)], "#222222", 4)
+                  rak_buku(v, 6, 190, 98, 556)
+                  jendela(v, 636, 160, 706, 440, "#f4f0e6")
+                  v.poly([(626, 150), (660, 150), (648, 470), (626, 470)], "#e9748f")
+                  v.poly([(716, 150), (690, 150), (700, 470), (716, 470)], "#e9748f")
+                  v.oval(650, 560, 700, 600, "#8a5a33")
+                  v.oval(640, 480, 710, 580, "#4caf6a")
+                  meja(v, 140, 905, 0.62)
+                  meja(v, 360, 905, 0.62)
+                  meja(v, 580, 905, 0.62)
+                  meja(v, 62, 1128, 1.0)
+                  meja(v, 660, 1128, 1.0)
               elif lokasi == "halaman":
-                  v.grad(0, 0, 720, 800, "#79c8ff", "#dff3ff")
-                  for cx, cy, s in ((130, 150, 1), (520, 110, 1.3), (640, 260, 0.8)):
-                      for dx, dy, r in ((0, 0, 40), (36, 10, 32), (-36, 12, 30), (10, 22, 34)):
-                          v.oval(cx + (dx - r) * s, cy + (dy - r) * s, cx + (dx + r) * s, cy + (dy + r) * s, "#ffffff")
-                  v.rect(0, 420, 720, 840, "#f3e7cf")
-                  v.rect(0, 380, 720, 424, "#c0392b")
-                  v.rect(160, 300, 560, 380, "#1f7a4d", 10)
-                  v.teks(360, 340, "SEKOLAH PELANGI", 38, "#ffffff")
-                  for r_ in range(2):
-                      for i in range(5):
-                          x0 = 40 + i * 136
-                          v.rect(x0, 470 + r_ * 170, x0 + 96, 590 + r_ * 170, "#6fb7e8", 6)
-                          v.line([(x0 + 48, 470 + r_ * 170), (x0 + 48, 590 + r_ * 170)], "#f3e7cf", 4)
-                  v.rect(300, 700, 420, 840, "#8d5a3b", 6)
-                  v.rect(0, 840, 720, 900, "#5fb34f")
-                  v.grad(0, 900, 720, 1280, "#ddd7c9", "#bdb6a4")
-                  lantai_garis(v, 900, "#a8a191")
-                  for tx in (50, 670):
-                      v.rect(tx - 16, 640, tx + 16, 860, "#7a4a21")
-                      v.oval(tx - 85, 470, tx + 85, 700, "#3f9e4a")
-                      v.oval(tx - 60, 490, tx + 10, 560, "#58b862")
-              elif lokasi == "kantin":
-                  v.grad(0, 0, 720, 800, "#f9dfae", "#f0c987")
+                  v.grad(0, 0, 720, 800, "#4fb0ff", "#e4f5ff")
+                  v.rect(0, 640, 720, 800, "#fff1d1")
+                  v.grad(0, 560, 720, 800, "#bfe6ff", "#fff1d1")
+                  for r_, c in ((120, "#fff7c9"), (84, "#ffeb94"), (52, "#ffd23f")):
+                      v.oval(600 - r_, 150 - r_, 600 + r_, 150 + r_, c)
+                  v.oval(-120, 560, 460, 900, "#9ad98a")
+                  v.oval(280, 590, 900, 900, "#82cd73")
+                  for i, (x, w, h, c) in enumerate(((20, 60, 110, "#c9d8ef"), (90, 50, 150, "#d7c9ef"), (150, 70, 90, "#c9efe0"), (520, 60, 130, "#efd7c9"), (590, 70, 100, "#c9d8ef"), (660, 50, 160, "#d7c9ef"))):
+                      v.rect(x, 560 - h, x + w, 560, c, 3)
+                  # gedung utama
+                  v.rect(0, 460, 250, 800, "#f6e7c8")
+                  v.rect(480, 460, 720, 800, "#f6e7c8")
+                  v.rect(0, 440, 250, 468, "#d9d2c3")
+                  v.rect(480, 440, 720, 468, "#d9d2c3")
+                  v.rect(228, 380, 492, 800, "#fbefd6")
+                  v.rect(228, 376, 492, 394, "#d9d2c3")
+                  v.rect(292, 250, 428, 384, "#f6e7c8")
+                  v.poly([(272, 256), (360, 168), (448, 256)], "#b83232")
+                  v.poly([(360, 168), (448, 256), (430, 256), (360, 188)], "#8d2222")
+                  v.rect(0, 740, 250, 800, "#cdb995")
+                  v.rect(480, 740, 720, 800, "#cdb995")
+                  v.rect(228, 740, 492, 800, "#cdb995")
+                  v.oval(322, 270, 398, 346, "#3b3f4d")
+                  v.oval(328, 276, 392, 340, "#ffffff")
+                  v.line([(360, 308), (360, 286)], "#222222", 4)
+                  v.line([(360, 308), (378, 316)], "#222222", 4)
+                  v.rect(246, 398, 474, 450, "#1f7a4d", 10)
+                  v.rect(246, 438, 474, 450, "#ffd23f")
+                  v.teks(360, 420, "SEKOLAH PELANGI", 26, "#ffffff")
+                  for x in (50, 115, 180, 495, 560, 625):
+                      for y in (494, 628):
+                          jendela(v, x, y, x + 56, y + 84, "#ffffff", "#6fc0f5", "#d8f0ff")
+                  for x in (252, 410):
+                      for y in (494, 600):
+                          jendela(v, x, y, x + 58, y + 82, "#ffffff", "#6fc0f5", "#d8f0ff")
+                  v.rect(310, 640, 410, 744, "#8d5a3b", 6)
+                  v.rect(318, 650, 358, 744, "#9d6a46", 3)
+                  v.rect(362, 650, 402, 744, "#9d6a46", 3)
+                  v.oval(352, 700, 364, 712, "#ffd23f")
                   for i in range(10):
-                      v.rect(i * 72, 0, i * 72 + 72, 120, "#e63946" if i % 2 == 0 else "#ffffff")
-                  v.rect(190, 160, 530, 250, "#1d3557", 14)
-                  v.teks(360, 205, "KANTIN", 56, "#ffd23f")
-                  v.rect(50, 360, 670, 376, "#8d5a3b")
-                  for i in range(8):
-                      v.rect(70 + i * 76, 316, 108 + i * 76, 360, ["#e63946", "#2a9d8f", "#f4a261", "#457b9d"][i % 4], 6)
-                  v.rect(0, 580, 720, 820, "#8d5a3b")
-                  v.rect(0, 550, 720, 590, "#c08552")
+                      v.rect(296 + i * 12, 612, 306 + i * 12, 640, "#e63946" if i % 2 == 0 else "#ffffff")
+                  v.rect(286, 744, 434, 760, "#c0c0c8")
+                  v.rect(270, 760, 450, 776, "#a8a8b2")
+                  semak(v, 0, 220, 790, 60)
+                  semak(v, 500, 720, 790, 60)
+                  v.rect(0, 800, 720, 880, "#6fc25e")
+                  v.grad(0, 800, 720, 880, "#7ccf69", "#5fb34f")
+                  v.rect(0, 806, 720, 818, "#ffffff")
+                  v.rect(0, 846, 720, 858, "#ffffff")
+                  for x in range(4, 720, 26):
+                      v.rect(x, 800, x + 12, 866, "#ffffff", 3)
+                      v.rect(x + 8, 800, x + 12, 866, "#dcdce4")
+                      v.poly([(x, 800), (x + 6, 790), (x + 12, 800)], "#ffffff")
+                  v.grad(0, 866, 720, 1280, "#e6dfd0", "#bfb7a2")
+                  lantai_garis(v, 866, "#a9a18c")
+                  v.rect(19, 190, 25, 800, "#9aa0ad")
+                  v.oval(14, 182, 30, 198, "#ffd23f")
+                  pohon(v, 705, 800, 0.9)
+                  pohon(v, 150, 800, 0.0001)
+              elif lokasi == "kantin":
+                  v.grad(0, 0, 720, 800, "#fbe3b4", "#f3cd8d")
+                  for i in range(12):
+                      v.rect(i * 60, 0, i * 60 + 60, 140, "#e63946" if i % 2 == 0 else "#ffffff")
+                  for i in range(12):
+                      v.pie((i * 60, 110, i * 60 + 60, 170), 0, 180, "#e63946" if i % 2 == 0 else "#ffffff")
+                  for i in range(24):
+                      x = 14 + i * 30
+                      v.line([(x - 15, 190 + 6 * math.sin(i)), (x + 15, 190 + 6 * math.sin(i + 1))], "#4a4a4a", 2)
+                      v.oval(x - 6, 192 + 6 * math.sin(i + 1), x + 6, 206 + 6 * math.sin(i + 1), ["#ffd23f", "#ffffff", "#ff9a3c"][i % 3])
+                  v.rect(180, 236, 540, 330, "#1d3557", 16)
+                  v.rect(190, 246, 530, 320, "#25446f", 10)
+                  v.teks(360, 284, "KANTIN SEHAT", 56, "#ffd23f")
+                  v.rect(30, 370, 330, 500, "#fff7e3", 8)
+                  v.teks(180, 402, "MENU HARI INI", 22, "#c0392b")
+                  for i, (nm, hg) in enumerate((("BAKSO", "10K"), ("NASI GORENG", "12K"), ("ES JERUK", "5K"))):
+                      v.teks(100, 434 + i * 26, nm, 18, "#3b3b3b")
+                      v.teks(280, 434 + i * 26, hg, 18, "#e63946")
+                  v.rect(380, 380, 700, 520, "#f6c9a0", 10)
+                  v.rect(396, 396, 684, 504, "#2a2a35", 6)
+                  v.rect(0, 580, 720, 830, "#8d5a3b")
+                  v.grad(0, 580, 720, 830, "#a46a45", "#7a4a2d")
+                  v.rect(0, 556, 720, 600, "#e0b184")
                   for i in range(6):
-                      v.oval(50 + i * 112, 500, 130 + i * 112, 552, ["#ffffff", "#ffd8a8", "#d6f5d6"][i % 3])
-                  v.grad(0, 820, 720, 1280, "#eadab9", "#cdb287")
-                  lantai_garis(v, 820, "#b49a6c")
-                  meja(v, 160, 1040, 0.9)
-                  meja(v, 570, 1040, 0.9)
+                      x = 40 + i * 118
+                      v.oval(x, 500, x + 90, 560, ["#ffffff", "#ffe3b0", "#d6f5d6"][i % 3])
+                      v.oval(x + 8, 484, x + 82, 534, ["#e8590c", "#c0392b", "#6aa84f"][i % 3])
+                  for i in range(5):
+                      x = 60 + i * 140
+                      v.rect(x, 500, x + 40, 556, "#f4f7fb", 6)
+                      v.rect(x, 500, x + 40, 520, ["#e63946", "#2a9d8f", "#f4a261"][i % 3], 6)
+                  v.grad(0, 830, 720, 1280, "#f1e4c6", "#d3bc8f")
+                  for yy in range(830, 1280, 70):
+                      for xx in range(0, 720, 70):
+                          if ((xx // 70) + (yy // 70)) % 2 == 0:
+                              v.rect(xx, yy, xx + 70, yy + 70, "#e6d3a8")
+                  meja(v, 150, 1068, 0.9)
+                  meja(v, 580, 1068, 0.9)
+                  v.oval(630, 640, 700, 700, "#8a5a33")
+                  v.oval(615, 560, 715, 660, "#4caf6a")
               elif lokasi == "lorong":
-                  v.poly([(0, 0), (720, 0), (470, 400), (250, 400)], "#f2f2f2")
+                  v.poly([(0, 0), (720, 0), (470, 400), (250, 400)], "#f4f4f4")
                   v.poly([(0, 0), (250, 400), (250, 640), (0, 1280)], "#b8c7dc")
                   v.poly([(720, 0), (470, 400), (470, 640), (720, 1280)], "#a9bad2")
-                  v.poly([(0, 1280), (250, 640), (470, 640), (720, 1280)], "#cfd8e3")
-                  v.rect(250, 400, 470, 640, "#e8e0d0")
-                  v.rect(300, 450, 420, 640, "#8d5a3b", 6)
+                  v.poly([(0, 1280), (250, 640), (470, 640), (720, 1280)], "#d3dbe6")
+                  v.rect(250, 400, 470, 640, "#efe7d6")
+                  v.rect(296, 448, 424, 640, "#8d5a3b", 6)
+                  v.rect(312, 466, 408, 560, "#9ad7ff", 4)
+                  v.rect(330, 410, 390, 440, "#1f7a4d", 4)
+                  v.teks(360, 426, "KANTIN", 18, "#ffffff")
+
+                  def ypos(x, f):
+                      top, bot = 400 * (x / 250), 1280 - 2.56 * x
+                      return top + f * (bot - top)
                   for i in range(9):
                       ta = 1 - 1 / (1 + 0.5 * i)
                       tb = 1 - 1 / (1 + 0.5 * (i + 1))
                       xa, xb = 250 * ta, 250 * tb
-                      def yy(x, f):
-                          top, bot = 400 * (x / 250), 1280 - 2.56 * x
-                          return top + f * (bot - top)
                       cl = "#3b82c4" if i % 2 == 0 else "#2f6aa5"
-                      v.poly([(xa, yy(xa, 0.16)), (xb, yy(xb, 0.16)), (xb, yy(xb, 0.86)), (xa, yy(xa, 0.86))], cl)
-                      v.poly([(720 - xa, yy(xa, 0.16)), (720 - xb, yy(xb, 0.16)), (720 - xb, yy(xb, 0.86)), (720 - xa, yy(xa, 0.86))],
-                             gl(cl, 0.12))
-                  for y0, w in ((40, 170), (140, 120), (220, 80), (290, 50)):
+                      v.poly([(xa, ypos(xa, 0.16)), (xb, ypos(xb, 0.16)), (xb, ypos(xb, 0.86)), (xa, ypos(xa, 0.86))], cl)
+                      v.poly([(720 - xa, ypos(xa, 0.16)), (720 - xb, ypos(xb, 0.16)), (720 - xb, ypos(xb, 0.86)), (720 - xa, ypos(xa, 0.86))], gl(cl, 0.12))
+                      v.line([(xa, ypos(xa, 0.5)), (xb, ypos(xb, 0.5))], gl(cl, 0.3), 3)
+                      if i in (1, 4, 7):
+                          v.poly([(xa, ypos(xa, 0.02)), (xb, ypos(xb, 0.02)), (xb, ypos(xb, 0.12)), (xa, ypos(xa, 0.12))], ["#ffd23f", "#ff7eb6", "#7be0a6"][i // 3])
+                  for y0, w in ((40, 190), (150, 130), (230, 88), (292, 56)):
                       v.rect(360 - w, y0, 360 + w, y0 + 14, "#fffbe0", 4)
+                      v.oval(360 - w - 20, y0 + 12, 360 + w + 20, y0 + 52, "#fff3c0")
+                      v.rect(360 - w, y0, 360 + w, y0 + 14, "#fffbe0", 4)
+                  for yy_, a_ in ((690, 60), (790, 100), (930, 160), (1120, 240)):
+                      v.oval(360 - a_ * 1.5, yy_, 360 + a_ * 1.5, yy_ + a_ * 0.22, "#ffffff")
                   for yy_ in (700, 800, 940, 1130):
-                      v.line([(250 - (yy_ - 640) * 0.3, yy_), (470 + (yy_ - 640) * 0.3, yy_)], "#b9c3d1", 2)
+                      v.line([(250 - (yy_ - 640) * 0.3, yy_), (470 + (yy_ - 640) * 0.3, yy_)], "#bcc6d4", 2)
               elif lokasi == "kamar":
-                  v.grad(0, 0, 720, 820, "#d6e8f9", "#bcd8f2")
-                  v.rect(60, 150, 360, 460, "#ffffff", 10)
-                  v.rect(76, 166, 344, 444, "#9ad7ff", 4)
-                  v.line([(210, 166), (210, 444)], "#ffffff", 6)
+                  v.grad(0, 0, 720, 830, "#dcecfb", "#bcd8f2")
+                  v.rect(0, 740, 720, 830, "#a8c6e8")
+                  jendela(v, 66, 150, 346, 450, "#ffffff", "#8fd3ff", "#e6f6ff")
                   v.oval(110, 220, 200, 270, "#ffffff")
-                  v.oval(150, 200, 250, 260, "#ffffff")
-                  v.rect(30, 140, 84, 470, "#f4a6b8", 8)
-                  v.rect(338, 140, 392, 470, "#f4a6b8", 8)
-                  v.rect(450, 200, 610, 360, "#ffd23f", 8)
-                  v.teks(530, 280, "JUARA", 34, "#1d3557")
-                  v.grad(0, 820, 720, 1280, "#dcae78", "#b98a52")
-                  lantai_garis(v, 820, "#a47a45")
-                  v.oval(70, 1000, 650, 1210, "#f6b0b9")
-                  v.oval(120, 1030, 600, 1180, "#fbd3d9")
-                  v.kubus(320, 700, 680, 830, "#a0693a", 34)
-                  v.kubus(332, 640, 668, 716, "#f4f7fb", 30)
-                  v.kubus(332, 672, 668, 760, "#4f8fe0", 30)
-                  v.oval(350, 600, 470, 664, "#ffffff")
+                  v.oval(150, 196, 250, 256, "#ffffff")
+                  v.poly([(36, 130), (88, 130), (72, 470), (36, 470)], "#f4a6b8")
+                  v.poly([(376, 130), (324, 130), (340, 470), (376, 470)], "#f4a6b8")
+                  v.rect(440, 190, 640, 380, "#ffd23f", 10)
+                  v.rect(452, 202, 628, 368, "#fff3b0", 6)
+                  v.teks(540, 286, "JUARA", 44, "#1d3557")
+                  v.oval(486, 306, 516, 336, "#e63946")
+                  v.oval(566, 306, 596, 336, "#2a9d8f")
+                  v.rect(420, 440, 660, 456, "#8a5a33")
+                  for i, c in enumerate(("#ffd23f", "#c0c0c8", "#cd7f32")):
+                      v.rect(450 + i * 70, 400, 482 + i * 70, 440, c, 5)
+                      v.rect(462 + i * 70, 440, 470 + i * 70, 440, c)
+                  v.grad(0, 830, 720, 1280, "#dcae78", "#b98a52")
+                  lantai_garis(v, 830, "#a47a45")
+                  v.oval(60, 1000, 660, 1220, "#f6b0b9")
+                  v.oval(110, 1030, 610, 1190, "#fbd3d9")
+                  v.kubus(380, 690, 690, 820, "#a0693a", 30)
+                  v.kubus(392, 630, 678, 706, "#f4f7fb", 26)
+                  v.kubus(392, 662, 678, 750, "#4f8fe0", 26)
+                  v.oval(410, 596, 520, 654, "#ffffff")
+                  v.oval(60, 880, 250, 990, "#c98c5a")
+                  v.oval(78, 892, 232, 972, "#e3b184")
+                  v.rect(580, 560, 690, 700, "#8a5a33", 6)
+                  v.oval(590, 520, 680, 580, "#ffd23f")
               else:
                   v.grad(0, 0, 720, 1280, "#3a2f8f", "#c2368f")
+                  for i in range(8):
+                      a0 = i * math.pi / 4
+                      v.poly([(360, 520), (360 + 900 * math.cos(a0), 520 + 900 * math.sin(a0)), (360 + 900 * math.cos(a0 + 0.2), 520 + 900 * math.sin(a0 + 0.2))], "#5c3fb5")
                   for i in range(34):
                       x = (i * 137) % 720
                       y = (i * 251) % 1280
@@ -870,10 +1084,117 @@ jobs:
               a = np.asarray(im).astype(np.float32)
               yy_, xx_ = np.mgrid[0:1280, 0:720]
               d = np.sqrt((xx_ - 360) ** 2 + ((yy_ - 880) * 0.8) ** 2)
-              glow = 0.20 * np.clip(1 - d / 650, 0, 1) ** 1.6
-              edge = 0.22 * np.clip((d - 480) / 700, 0, 1)
+              glow = 0.16 * np.clip(1 - d / 650, 0, 1) ** 1.6
+              edge = 0.26 * np.clip((d - 460) / 700, 0, 1)
               a = a * (1 - edge[..., None]) + 255 * glow[..., None]
               return Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
+
+          # ---------- unsur bergerak di latar ----------
+          _AWAN = {}
+          def awan(lebar):
+              if lebar not in _AWAN:
+                  v = Kv(300, 130)
+                  for dx, dy, r in ((70, 80, 46), (130, 62, 58), (195, 80, 48), (150, 90, 44), (100, 94, 40)):
+                      v.oval(dx - r, dy - r * 0.8 + 6, dx + r, dy + r * 0.8 + 6, "#dbeafa")
+                  for dx, dy, r in ((70, 76, 46), (130, 58, 58), (195, 76, 48), (150, 84, 44), (100, 88, 40)):
+                      v.oval(dx - r, dy - r * 0.8, dx + r, dy + r * 0.8, "#ffffff")
+                  _AWAN[lebar] = v.kecil(lebar / 300)
+              return _AWAN[lebar]
+
+          def lapis_hidup(img, lokasi, t, jalan):
+              ov = Image.new("RGBA", (720, 1280), (0, 0, 0, 0))
+              d = ImageDraw.Draw(ov)
+              if lokasi == "halaman":
+                  for k, (y, lb, kec, x0) in enumerate(((100, 240, 14, 40), (230, 170, 22, 380), (330, 130, 9, 640))):
+                      sp = awan(lb)
+                      x = (x0 + kec * t) % (720 + lb + 40) - lb
+                      ov.paste(sp, (int(x), y), sp)
+                  # bendera merah putih berkibar
+                  for i in range(14):
+                      x = 25 + i * 5
+                      off = 3.5 * math.sin(t * 6 - i * 0.55) * (i / 13)
+                      d.rectangle((x, 196 + off, x + 5, 218 + off), fill="#e63946")
+                      d.rectangle((x, 218 + off, x + 5, 240 + off), fill="#f7f7f7")
+                  # burung
+                  for k in range(3):
+                      bx = (t * (46 + 10 * k) + k * 260) % 900 - 100
+                      by = 90 + k * 52 + 8 * math.sin(t * 1.5 + k)
+                      fl = 7 * math.sin(t * 12 + k)
+                      d.line((bx - 12, by - fl, bx, by, bx + 12, by - fl), fill=(40, 50, 70, 230), width=3)
+              elif lokasi in ("kelas", "kamar"):
+                  pts = ((540, 140), (350, 140), (600, 260)) if lokasi == "kelas" else ((330, 240), (180, 380), (300, 160))
+                  for k in range(26):
+                      px = (k * 53 + t * 12 * (1 + k % 3)) % 720
+                      py = (k * 97 + t * 8 * (1 + k % 2)) % 900 + 120
+                      rr = 2 + k % 3
+                      d.ellipse((px - rr, py - rr, px + rr, py + rr), fill=(255, 247, 214, 120))
+                  if lokasi == "kelas":
+                      pulsa = 0.5 + 0.5 * math.sin(t * 1.4)
+                      d.polygon([(636, 170), (706, 170), (560, 1000), (400, 1000)], fill=(255, 244, 190, int(26 + 12 * pulsa)))
+              elif lokasi == "kantin":
+                  for k in range(10):
+                      sx = 120 + (k % 5) * 130 + 8 * math.sin(t * 2 + k)
+                      sy = 500 - ((t * 36 + k * 41) % 150)
+                      rr = 12 + (k * 5) % 14
+                      d.ellipse((sx - rr, sy - rr, sx + rr, sy + rr), fill=(255, 255, 255, 40))
+                  for i in range(24):
+                      if (int(t * 3) + i) % 5 == 0:
+                          x = 14 + i * 30
+                          d.ellipse((x - 14, 184, x + 14, 214), fill=(255, 240, 160, 90))
+              elif lokasi == "lorong":
+                  gs = (t * 160) % 1200 - 200
+                  d.polygon([(gs, 0), (gs + 70, 0), (gs - 160, 1280), (gs - 230, 1280)], fill=(255, 255, 255, 26))
+              elif lokasi == "cta":
+                  for k in range(36):
+                      px = (k * 71 + 20 * math.sin(t * 2 + k)) % 720
+                      py = (k * 113 + t * (140 + 40 * (k % 3))) % 1300 - 10
+                      c = [(255, 210, 63), (255, 255, 255), (94, 227, 192), (255, 143, 177)][k % 4]
+                      a_ = t * 4 + k
+                      w_, h_ = 9, 15
+                      pts = [(px + math.cos(a_) * w_ - math.sin(a_) * h_, py + math.sin(a_) * w_ + math.cos(a_) * h_),
+                             (px - math.cos(a_) * w_ - math.sin(a_) * h_, py - math.sin(a_) * w_ + math.cos(a_) * h_),
+                             (px - math.cos(a_) * w_ + math.sin(a_) * h_, py - math.sin(a_) * w_ - math.cos(a_) * h_),
+                             (px + math.cos(a_) * w_ + math.sin(a_) * h_, py + math.sin(a_) * w_ - math.cos(a_) * h_)]
+                      d.polygon(pts, fill=c + (230,))
+              return Image.alpha_composite(img.convert("RGBA"), ov).convert("RGB")
+
+          _MERAH = {}
+          def lapis_ekspresi(img, ekspresi, t, jalan):
+              if ekspresi == "senang":
+                  ov = Image.new("RGBA", (720, 1280), (0, 0, 0, 0))
+                  d = ImageDraw.Draw(ov)
+                  for k in range(30):
+                      px = (k * 67 + 18 * math.sin(t * 3 + k)) % 720
+                      py = (k * 131 + t * (200 + 30 * (k % 4))) % 1360 - 60
+                      a_ = t * 6 + k
+                      c = [(255, 210, 63), (255, 92, 138), (94, 227, 192), (120, 170, 255)][k % 4]
+                      w_, h_ = 7, 12
+                      d.polygon([(px + math.cos(a_) * w_ - math.sin(a_) * h_, py + math.sin(a_) * w_ + math.cos(a_) * h_),
+                                 (px - math.cos(a_) * w_ - math.sin(a_) * h_, py - math.sin(a_) * w_ + math.cos(a_) * h_),
+                                 (px - math.cos(a_) * w_ + math.sin(a_) * h_, py - math.sin(a_) * w_ - math.cos(a_) * h_),
+                                 (px + math.cos(a_) * w_ + math.sin(a_) * h_, py + math.sin(a_) * w_ - math.cos(a_) * h_)], fill=c + (215,))
+                  return Image.alpha_composite(img.convert("RGBA"), ov).convert("RGB")
+              if ekspresi == "sedih":
+                  from PIL import ImageEnhance
+                  img = ImageEnhance.Brightness(img).enhance(0.86)
+                  ov = Image.new("RGBA", (720, 1280), (0, 0, 0, 0))
+                  d = ImageDraw.Draw(ov)
+                  for k in range(46):
+                      px = (k * 89) % 760 - 20
+                      py = (k * 151 + t * 900) % 1320 - 20
+                      d.line((px, py, px - 10, py + 34), fill=(190, 215, 255, 150), width=3)
+                  return Image.alpha_composite(img.convert("RGBA"), ov).convert("RGB")
+              if ekspresi == "marah":
+                  if "m" not in _MERAH:
+                      yy_, xx_ = np.mgrid[0:1280, 0:720]
+                      dd = np.sqrt(((xx_ - 360) / 360) ** 2 + ((yy_ - 640) / 640) ** 2)
+                      _MERAH["m"] = np.clip((dd - 0.55) / 0.6, 0, 1)[..., None].astype(np.float32)
+                  m = _MERAH["m"] * (0.40 + 0.18 * math.sin(t * 9))
+                  a = np.asarray(img).astype(np.float32)
+                  a = a * (1 - m) + np.array([230, 40, 50], np.float32) * m
+                  return Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
+              return img
+
 
           def tumpuk(daftar):
               n = max(len(b) for b in daftar)
@@ -910,13 +1231,14 @@ jobs:
                          lagu=pak.randrange(12))
               # tampilan tokoh dan hewan dibuat dari judul, jadi tiap video berbeda
               for i, t in enumerate(CAST["tokoh"]):
+                  pt = random.Random("tokoh-" + t["nama"])
                   guru, cewek = t["jenis"] == "guru", t["jenis"] == "cewek"
-                  t.update(kulit=pak.choice(KULIT), dasi=pak.choice(DASI), kumis=pak.random() < 0.5,
-                           rambut="#8a8f98" if guru else pak.choice(RAMBUT), baju=pak.choice(["#4d8fd6", "#6aa84f", "#c97bd1"]),
-                           gaya=0 if guru else pak.choice([2, 3, 5] if cewek else [0, 1, 4]),
-                           pitch=pak.choice([-6, -2, 0, 3, 6]), warna_tag=SIFAT_WARNA[i % 5])
+                  t.update(kulit=pt.choice(KULIT), dasi=pt.choice(DASI), kumis=pt.random() < 0.5,
+                           rambut="#8a8f98" if guru else pt.choice(RAMBUT), baju=pt.choice(["#4d8fd6", "#6aa84f", "#c97bd1"]),
+                           gaya=0 if guru else pt.choice([2, 3, 5] if cewek else [0, 1, 4]),
+                           pitch=pt.choice([-6, -2, 0, 3, 6]), warna_tag=SIFAT_WARNA[i % 5])
               for i, h in enumerate(CAST["hewan"]):
-                  h.update(warna=pak.choice(WARNA_H[h["jenis"]]), warna_tag=SIFAT_WARNA[(i + 2) % 5])
+                  h.update(warna=random.Random("hewan-" + h["nama"]).choice(WARNA_H[h["jenis"]]), warna_tag=SIFAT_WARNA[(i + 2) % 5])
               adegan = []
 
               def tambah(**kw):
@@ -985,6 +1307,10 @@ jobs:
               dinding = {l: gambar_latar(l) for l in LOKASI + ["cta"]}
               sudah_tampil = set()
               jalan, terakhir = 0, None
+              tokoh_lalu, hewan_lalu = set(), set()
+              STIKER = {"kaget": ("HAH?!", "#ff4d6d"), "panik": ("AAAH!", "#ff9f1c"), "senang": ("YEAY!", "#1fb5a6"), "marah": ("GRRR!", "#e63946"),
+                        "sedih": ("HUHU...", "#4d7cff"), "malu": ("HEHE~", "#ff6fae"), "capek": ("HUH...", "#7d8aa5")}
+              from PIL import ImageEnhance
               for urut, a in enumerate(adegan):
                   v = a["suara"]
                   kuning = {i for i, k in enumerate(a["kata"]) if len(k[2]) >= 7 or pak.random() < 0.28}
@@ -1004,24 +1330,35 @@ jobs:
                       pos_h.append((hi, px + geser_))
                   baru_h = [hi for hi in hw if hi not in sudah_tampil]
                   sudah_tampil.update(hw)
+                  pembicara_t = a["pembicara"] - 1 if a["pembicara"] else None
+                  ada_stiker = a["ekspresi"] in STIKER and a["lokasi"] != "cta" and (a["efek"] != "tidak" or a["ekspresi"] in ("kaget", "panik", "marah"))
+                  sisi = 1 if urut % 2 else -1
                   for f in range(a["frame"]):
                       t = f / FPS
                       maju = f / a["frame"]
                       img = dinding[a["lokasi"]].copy()
+                      img = lapis_hidup(img, a["lokasi"], jalan / FPS, jalan)
                       mulai_s = max(0, int((t - 0.12) * SR))
                       potong = v[mulai_s:mulai_s + SR // FPS]
                       buka = min(float(np.abs(potong).mean()) * 9, 1) if len(potong) else 0
                       mulut = 0 if buka < 0.1 else (1 if buka < 0.35 else (2 if buka < 0.65 else 3))
                       lompat = abs(math.sin(math.pi * t * 2)) * 46 if a["efek"] == "lompat" and t < 2 else 0
+                      e_in = ease_back(min(t / 0.5, 1))
                       if a["lokasi"] != "cta":
-                          # bayangan lalu hewan dan tokoh
+                          def geser_x(ti, x_):
+                              if ti in tokoh_lalu:
+                                  return 0
+                              arah = -1 if (x_ < 360 or (x_ == 360 and sisi < 0)) else 1
+                              return (1 - e_in) * 340 * arah
                           for i, ti in enumerate(tk):
-                              sp = CAST["tokoh"][ti]
                               bs = bayang_sprite(95 * sk)
-                              img.paste(bs, (int(xs[i] - bs.width / 2), int(lantai_y - 45)), bs)
+                              gx = geser_x(ti, xs[i])
+                              img.paste(bs, (int(xs[i] + gx - bs.width / 2), int(lantai_y - 45)), bs)
                           for hi, px in pos_h:
                               bs = bayang_sprite(62 * sk)
-                              img.paste(bs, (int(px - bs.width / 2), int(lantai_y + 28 * sk - 45)), bs)
+                              pem = CAST["hewan"][hi]["pemilik"]
+                              gx = geser_x(pem, px) if hi not in hewan_lalu else 0
+                              img.paste(bs, (int(px + gx - bs.width / 2), int(lantai_y + 28 * sk - 45)), bs)
                           for i, ti in enumerate(tk):
                               sp = CAST["tokoh"][ti]
                               bicara = a["pembicara"] == ti + 1
@@ -1030,9 +1367,10 @@ jobs:
                               sprt = sprite(("t", ti, a["ekspresi"], mm, kedip),
                                             lambda: gambar_anak(sp, a["ekspresi"], mm, kedip), 260, 490, sk)
                               naikk = (7 * buka if bicara else 0) + 4 * math.sin(jalan / 10 + i) + lompat
-                              img.paste(sprt, (int(xs[i] - sprt.width / 2), int(lantai_y - 468 * sk - naikk)), sprt)
+                              gx = geser_x(ti, xs[i])
+                              img.paste(sprt, (int(xs[i] + gx - sprt.width / 2), int(lantai_y - 468 * sk - naikk)), sprt)
                               tg = tag(sp["nama"], sp["sifat"], sp["warna_tag"], 0.8 + 0.25 * sk)
-                              img.paste(tg, (int(xs[i] - tg.width / 2), int(lantai_y - 468 * sk + 4 - naikk - tg.height)), tg)
+                              img.paste(tg, (int(xs[i] + gx - tg.width / 2), int(lantai_y - 468 * sk + 4 - naikk - tg.height)), tg)
                           for hi, px in pos_h:
                               h = CAST["hewan"][hi]
                               kedip = (jalan + hi * 47) % 71 < 4
@@ -1040,54 +1378,18 @@ jobs:
                               sprt = sprite(("h", hi, a["ekspresi"], kedip), lambda: gambar_hewan(h, a["ekspresi"], kedip), 250, 190, ph)
                               naikk = 5 * abs(math.sin(jalan / 7 + hi)) + lompat * 0.9
                               kakix = lantai_y + 30 * sk
-                              img.paste(sprt, (int(px - sprt.width / 2), int(kakix - 178 * ph - naikk)), sprt)
+                              pem = CAST["hewan"][hi]["pemilik"]
+                              gx = geser_x(pem, px) if hi not in hewan_lalu else 0
+                              img.paste(sprt, (int(px + gx - sprt.width / 2), int(kakix - 178 * ph - naikk)), sprt)
                               if hi in baru_h:
                                   tg = tag(h["nama"], h["jenis"].replace("_", "-"), h["warna_tag"], 0.7)
-                                  img.paste(tg, (int(px - tg.width / 2), int(kakix - 178 * ph - naikk - tg.height - 2)), tg)
+                                  img.paste(tg, (int(px + gx - tg.width / 2), int(kakix - 178 * ph - naikk - tg.height - 2)), tg)
                           g = ImageDraw.Draw(img)
                           if a["efek"] == "hati":
                               for hi, px in pos_h or [(0, 360)]:
                                   for k in range(5):
                                       hy = lantai_y - 200 - ((t * 110 + k * 55) % 260)
                                       hati(g, px + (k - 2) * 28 + 10 * math.sin(t * 4 + k), hy, 10 + (k % 3) * 4)
-                          if a["ekspresi"] in ("kaget", "panik"):
-                              pop = 1 + 0.3 * (1 - halus(t / 0.2))
-                              px0 = xs[0] + 120 * sk if xs else 500
-                              g.text((px0, lantai_y - 440 * sk), "!", font=huruf(int(120 * pop)), fill="#e0454f", anchor="mm",
-                                     stroke_width=6, stroke_fill="white")
-                      else:
-                          g = ImageDraw.Draw(img)
-                          pop = 1 + 0.25 * (1 - halus(t / 0.3))
-                          g.text((360, 380), "KALAU KAMU,", font=huruf(int(70 * pop)), fill="white", anchor="mm", stroke_width=5, stroke_fill="#111111")
-                          g.text((360, 470), "PELIHARAANNYA", font=huruf(int(66 * pop)), fill="#ffd23f", anchor="mm", stroke_width=5, stroke_fill="#111111")
-                          g.text((360, 550), "APA?", font=huruf(int(80 * pop)), fill="#ffd23f", anchor="mm", stroke_width=5, stroke_fill="#111111")
-                          g.text((360, 660), "TULIS DI KOMENTAR!", font=huruf(44), fill="white", anchor="mm", stroke_width=4, stroke_fill="#111111")
-                          nh = len(CAST["hewan"])
-                          for hi, h in enumerate(CAST["hewan"]):
-                              sprt = sprite(("h", hi, "senang", False), lambda: gambar_hewan(h, "senang", False), 250, 190, 0.8)
-                              px = 360 + (hi - (nh - 1) / 2) * 250
-                              img.paste(sprt, (int(px - sprt.width / 2), int(880 - 14 * abs(math.sin(t * 5 + hi)) - sprt.height)), sprt)
-                      if urut == 0:
-                          g.rounded_rectangle((170, 56, 550, 112), 14, fill="#ffd23f", outline="#111111", width=4)
-                          g.text((360, 84), "CERITA SEKOLAH", font=huruf(32), fill="#111111", anchor="mm")
-                          for j, b in enumerate(bungkus(judul, huruf(58), 640)):
-                              g.text((360, 170 + j * 70), " ".join(b).upper(), font=huruf(58), fill="white", anchor="mm",
-                                     stroke_width=5, stroke_fill="#111111")
-                      # teks satu kata per kali, kata yang sedang diucapkan
-                      kw = a["kata"]
-                      if kw:
-                          tt = t - 0.12
-                          idx = 0
-                          for i, (st, du, w) in enumerate(kw):
-                              if st <= tt:
-                                  idx = i
-                          kata = re.sub(r"[^\w'\-]", "", kw[idx][2]).upper()
-                          p = min(max((tt - kw[idx][0]) / 0.12, 0), 1)
-                          ukuran = int(94 * (1 + 0.22 * (1 - halus(p))))
-                          while huruf(ukuran).getlength(kata) > 640 and ukuran > 40:
-                              ukuran -= 6
-                          g.text((360, 1085), kata, font=huruf(ukuran), fill="#ffd23f" if idx in kuning else "white",
-                                 anchor="mm", stroke_width=9, stroke_fill="#141414")
                       # kamera
                       if a["efek"] == "zoom":
                           z, cx, cy = 1.45 + 0.25 * maju, (xs[0] if nt == 1 else 360), 600
@@ -1098,19 +1400,136 @@ jobs:
                       kiri = min(max(cx - w / 2 + amp * math.sin(jalan * 2.3), 0), 720 - w)
                       atas = min(max(cy - h_ / 2 + amp * math.cos(jalan * 3.1), 0), 1280 - h_)
                       img = img.resize((720, 1280), Image.BILINEAR, box=(kiri, atas, kiri + w, atas + h_))
+                      img = ImageEnhance.Color(img).enhance(1.12)
+                      img = ImageEnhance.Contrast(img).enhance(1.05)
                       if a["efek"] == "flash" and t < 0.25:
                           img = Image.blend(img, Image.new("RGB", (720, 1280), "white"), 1 - t / 0.25)
+                      img = lapis_ekspresi(img, a["ekspresi"], jalan / FPS, jalan)
                       img = lapis_efek(img, jalan, a["efek"] in ("zoom", "getar", "flash"))
-                      if terakhir is not None and f < 5:
-                          img = Image.blend(terakhir, img, (f + 1) / 6)
+                      # ---- lapisan teks (digambar setelah kamera supaya tajam dan stabil) ----
+                      if a["lokasi"] == "cta":
+                          pop = 1 + 0.18 * (1 - min(t / 0.35, 1))
+                          teks_tebal(img, "KALAU KAMU,", 360, 330, int(74 * pop), "#ffffff", tt=9)
+                          teks_tebal(img, "PELIHARAANNYA", 360, 430, int(66 * pop), "#ffd23f", tt=9, rot=-2)
+                          teks_tebal(img, "APA?", 360, 540, int(112 * pop), "#ffd23f", tt=11, rot=2)
+                          teks_tebal(img, "TULIS DI KOMENTAR!", 360, 660, 44, "#ffffff", tt=7)
+                          nh = len(CAST["hewan"])
+                          for hi, h in enumerate(CAST["hewan"]):
+                              sprt = sprite(("h", hi, "senang", False), lambda: gambar_hewan(h, "senang", False), 250, 190, 0.8)
+                              px = 360 + (hi - (nh - 1) / 2) * 250
+                              img.paste(sprt, (int(px - sprt.width / 2), int(880 - 14 * abs(math.sin(t * 5 + hi)) - sprt.height)), sprt)
+                      if ada_stiker and t < 1.3:
+                          teks_s, warna_s = STIKER[a["ekspresi"]]
+                          stiker(img, teks_s, 560 if sisi < 0 else 160, 400 + 6 * math.sin(t * 9), warna_s, t, -9 * sisi)
+                      if urut == 0:
+                          g = ImageDraw.Draw(img)
+                          lencana = f"CERITA SEKOLAH · PART {EPISODE['n']}/4"
+                          lw = int(tebal(28).getlength(lencana)) + 64
+                          g.rounded_rectangle((360 - lw / 2, 50, 360 + lw / 2, 108), 29, fill="#ffd23f", outline="#14182b", width=5)
+                          g.text((360, 80), lencana, font=tebal(28), fill="#14182b", anchor="mm")
+                          for j, b in enumerate(bungkus(judul, tebal(56), 650)):
+                              teks_tebal(img, " ".join(b).upper(), 360, 172 + j * 70, 56, "#ffffff", tt=8, bayang=True)
+                      kw = a["kata"]
+                      if kw:
+                          tt_ = t - 0.12
+                          idx = 0
+                          for i, (st, du, w_) in enumerate(kw):
+                              if st <= tt_:
+                                  idx = i
+                          kata = re.sub(r"[^\w'\-]", "", kw[idx][2]).upper()
+                          if kata:
+                              p = min(max((tt_ - kw[idx][0]) / 0.14, 0), 1)
+                              skl = 0.62 + 0.38 * ease_back(p)
+                              ukuran = int(104 * skl)
+                              while tebal(ukuran).getlength(kata) > 640 and ukuran > 40:
+                                  ukuran -= 6
+                              kunci_ = idx in kuning
+                              warna_t = "#ffd23f" if kunci_ else "#ffffff"
+                              aksen = warna_t
+                              if pembicara_t is not None:
+                                  aksen = CAST["tokoh"][pembicara_t]["warna_tag"]
+                                  nama_ = CAST["tokoh"][pembicara_t]["nama"].upper()
+                                  cw = int(tebal(24).getlength(nama_)) + 40
+                                  g = ImageDraw.Draw(img)
+                                  g.rounded_rectangle((360 - cw / 2, 1006, 360 + cw / 2, 1048), 21, fill=aksen, outline="#14182b", width=4)
+                                  g.text((360, 1028), nama_, font=tebal(24), fill="#ffffff", anchor="mm", stroke_width=1, stroke_fill="#14182b")
+                              teks_tebal(img, kata, 360, 1112, ukuran, warna_t, tt=11, rot=(-3 if kunci_ and idx % 2 else (3 if kunci_ else 0)))
+                              lebar_b = tebal(ukuran).getlength(kata)
+                              dur = max(kw[idx][1], 0.15)
+                              pr = min(max((tt_ - kw[idx][0]) / dur, 0), 1)
+                              g = ImageDraw.Draw(img)
+                              g.rounded_rectangle((360 - lebar_b / 2, 1180, 360 - lebar_b / 2 + max(14, lebar_b * pr), 1192), 6, fill=aksen, outline="#14182b", width=3)
+                      # ---- transisi antar adegan: geser ----
+                      if terakhir is not None and f < 8:
+                          pp = (f + 1) / 9
+                          ee = pp * pp * (3 - 2 * pp)
+                          kanvas = Image.new("RGB", (720, 1280))
+                          kanvas.paste(terakhir, (int(-720 * sisi * ee), 0))
+                          kanvas.paste(img, (int(720 * sisi * (1 - ee)), 0))
+                          img = kanvas
                       if f == a["frame"] - 1:
                           terakhir = img.copy()
                       proses.stdin.write(img.tobytes())
                       jalan += 1
+                  tokoh_lalu, hewan_lalu = set(tk), set(hw)
               proses.stdin.close()
               if proses.wait():
                   raise RuntimeError("ffmpeg gagal")
               return hasil
+
+
+          ALUR = dict(tema="", ringkasan="", sambung="")
+          JUMLAH_PART = 4
+
+          def baca_alur(nama):
+              try:
+                  isi = open(f"alur_{nama}.txt", encoding="utf-8").read().splitlines()
+              except OSError:
+                  return []
+              hasil = []
+              for b in isi:
+                  x = b.split("|")
+                  if len(x) >= 4:
+                      hasil.append(tuple(s.strip() for s in x[:4]))
+              return hasil
+
+          def konteks_alur(nama, daftar_tema):
+              # serial 4 part: part 1 memilih topik baru, part 2 sampai 4 melanjutkan, part 4 menutup
+              a = baca_alur(nama)
+              part = len(a) % JUMLAH_PART + 1
+              if part == 1:
+                  dipakai = {x[0] for x in a[-12:]}
+                  tema = random.choice([t for t in daftar_tema if t not in dipakai] or daftar_tema)
+                  teks = (f"Ini PART 1 dari {JUMLAH_PART} serial baru bertema '{tema}'. Perkenalkan masalah utama serial ini dengan jelas, "
+                          "lalu akhiri dengan kejadian yang menggantung (BERSAMBUNG) agar penonton menunggu part berikutnya.")
+              else:
+                  tema = a[-1][0]
+                  bagian = a[-(part - 1):]
+                  teks = f"Ini serial bertema '{tema}'. Ringkasan part sebelumnya:\n"
+                  for i, (_, j, r, s) in enumerate(bagian, 1):
+                      teks += f"- Part {i} ({j}): {r}\n"
+                  teks += f"BERSAMBUNG dari part terakhir: {bagian[-1][3] or 'lanjutkan secara wajar'}\n"
+                  teks += (f"Ini PART {part} dari {JUMLAH_PART}. Cerita HARUS melanjutkan langsung dari bagian BERSAMBUNG itu. Adegan pertama dibawakan "
+                           "narator dan mengingatkan singkat kejadian sebelumnya ('Kemarin...' atau 'Sebelumnya...'), supaya penonton baru tetap paham. ")
+                  if part == JUMLAH_PART:
+                      teks += ("Ini PART TERAKHIR: selesaikan seluruh masalah serial dengan akhir yang hangat dan lucu. "
+                               "Pada BERSAMBUNG tulis saja: serial tamat.")
+                  else:
+                      teks += "Masalah makin rumit, tapi jangan diselesaikan dulu. Tiap part tetap punya punchline sendiri."
+              ALUR["tema"] = tema
+              return teks, tema, part
+
+          def ambil_alur(teks):
+              r = re.search(r"RINGKASAN\s*:\s*(.+)", teks)
+              s = re.search(r"BERSAMBUNG\s*:\s*(.+)", teks)
+              bersih = lambda t: re.sub(r"[|\n]", " ", t).strip()[:300]
+              return dict(ringkasan=bersih(r.group(1)) if r else "", sambung=bersih(s.group(1)) if s else "")
+
+          def simpan_alur(nama, judul):
+              bersih = lambda t: str(t).replace("|", " ").replace("\n", " ").strip()
+              with open(f"alur_{nama}.txt", "a", encoding="utf-8") as f:
+                  f.write(f"{bersih(ALUR['tema'])} | {bersih(judul)} | {bersih(ALUR['ringkasan'] or judul)} | {bersih(ALUR['sambung'])}\n")
+
 
 
           def catat_kantor(platform, divisi, judul, link):
@@ -1268,6 +1687,7 @@ jobs:
 
               with open("riwayat_sekolah.txt", "a") as f:
                   f.write(judul + "\n")
+              simpan_alur("sekolah", judul)
           except Exception as e:
               pesan = str(e).replace(TOKEN, "***").replace(KUNCI, "***")
               telegram("sendMessage", data={"chat_id": chat, "text": f"Gagal, Bos: {pesan[:800]}"})
@@ -1277,7 +1697,7 @@ jobs:
         run: |
           git config user.name "anak-buah"
           git config user.email "anak-buah@users.noreply.github.com"
-          for f in chat_id.txt riwayat_sekolah.txt docs/uploads.json; do if [ -f $f ]; then git add $f; fi; done
+          for f in chat_id.txt riwayat_sekolah.txt alur_sekolah.txt docs/uploads.json; do if [ -f $f ]; then git add $f; fi; done
           if ! git diff --cached --quiet; then
             git commit -m "catatan anak buah"
             for i in 1 2 3; do
