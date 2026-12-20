@@ -7,9 +7,8 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: "0 1 * * *"    # sekitar jam 08.00 WIB
-    - cron: "0 6 * * *"    # sekitar jam 13.00 WIB
-    - cron: "0 13 * * *"   # sekitar jam 20.00 WIB
+    - cron: "30 0 * * *"    # sekitar jam 07.30 WIB
+    - cron: "15 14 * * *"    # sekitar jam 21.15 WIB
 concurrency:
   group: anak-buah-catatan
   cancel-in-progress: false
@@ -26,6 +25,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg
+          sudo apt-get install -y -qq fonts-montserrat fonts-lato || true
           pip install -q gtts edge-tts pillow requests numpy
       - name: Kerjakan video
         env:
@@ -143,6 +143,7 @@ jobs:
               lampu = Image.new("L", (720, 1280), 0)  # sorot lampu
               ImageDraw.Draw(lampu).polygon([(310, 0), (410, 0), (620, 760), (100, 760)], fill=28 + level * 7)
               hasil = Image.composite(Image.new("RGB", (720, 1280), "#fff6dc"), img, lampu)
+              hasil = dekor_wawancara(hasil, level)
               rng = np.random.default_rng(level)
               arr = np.asarray(hasil).astype(np.float32)
               arr += rng.integers(-9, 10, (1280, 720, 1))
@@ -248,15 +249,14 @@ jobs:
                   y += ukuran * 1.35
 
           def teks_kartu(g, teks, atas):
-              for ukuran in (46, 40, 34, 30):
-                  font = huruf(ukuran)
-                  baris = bungkus(teks, font, 570)
+              for ukuran in (44, 38, 33, 29, 26):
+                  font = tebal(ukuran)
+                  baris = bungkus(teks, font, 580)
                   if len(baris) * ukuran * 1.3 <= 190:
                       break
               y = atas + (190 - len(baris) * ukuran * 1.3) / 2
               for b in baris:
-                  g.text((360, y), " ".join(b), font=font, fill="#171a2b", anchor="ma",
-                         stroke_width=1, stroke_fill="#171a2b")
+                  g.text((360, y), " ".join(b), font=font, fill="#171a2b", anchor="ma")
                   y += ukuran * 1.3
 
           def subtitle(g, teks, t, lama):
@@ -276,6 +276,318 @@ jobs:
                   g.text((x, 1068), k, font=font, fill="#ffd23f" if awal + j == idx else "white",
                          stroke_width=5, stroke_fill="#111111")
                   x += font.getlength(k) + font.getlength(" ")
+
+          # ---------- paket visual: huruf tebal, teks bergaya, stiker, efek ----------
+          def campur(a, b, f):
+              pa = [int(a[i:i + 2], 16) for i in (1, 3, 5)]
+              pb = [int(b[i:i + 2], 16) for i in (1, 3, 5)]
+              return "#" + "".join(f"{int(x + (y - x) * f):02x}" for x, y in zip(pa, pb))
+
+          def trg(h, f=0.25):
+              return campur(h, "#ffffff", f)
+
+          def gl(h, f=0.25):
+              return campur(h, "#000000", f)
+
+          class Kv:
+              # kanvas transparan beresolusi ganda supaya tepinya halus
+              def __init__(self, w, h, k=2):
+                  self.k, self.w, self.h = k, w, h
+                  self.im = Image.new("RGBA", (w * k, h * k), (0, 0, 0, 0))
+                  self.g = ImageDraw.Draw(self.im)
+
+              def P(self, pts):
+                  return [(x * self.k, y * self.k) for x, y in pts]
+
+              def rect(self, x0, y0, x1, y1, c, r=0):
+                  k = self.k
+                  if r:
+                      self.g.rounded_rectangle((x0 * k, y0 * k, x1 * k, y1 * k), r * k, fill=c)
+                  else:
+                      self.g.rectangle((x0 * k, y0 * k, x1 * k, y1 * k), fill=c)
+
+              def poly(self, pts, c):
+                  self.g.polygon(self.P(pts), fill=c)
+
+              def oval(self, x0, y0, x1, y1, c):
+                  k = self.k
+                  self.g.ellipse((x0 * k, y0 * k, x1 * k, y1 * k), fill=c)
+
+              def line(self, pts, c, w):
+                  self.g.line(self.P(pts), fill=c, width=max(1, int(w * self.k)), joint="curve")
+
+              def teks(self, x, y, s, ukuran, c, garis=0, gc="#111111"):
+                  k = self.k
+                  self.g.text((x * k, y * k), s, font=tebal(int(ukuran * k)), fill=c, anchor="mm",
+                              stroke_width=int(garis * k), stroke_fill=gc)
+
+              def grad(self, x0, y0, x1, y1, ca, cb):
+                  k = self.k
+                  h, w = int((y1 - y0) * k), int((x1 - x0) * k)
+                  a = np.array([int(ca[i:i + 2], 16) for i in (1, 3, 5)], float)
+                  b = np.array([int(cb[i:i + 2], 16) for i in (1, 3, 5)], float)
+                  t = np.linspace(0, 1, h)[:, None, None]
+                  arr = np.broadcast_to((a + (b - a) * t).astype(np.uint8), (h, w, 3)).copy()
+                  self.im.paste(Image.fromarray(arr, "RGB"), (int(x0 * k), int(y0 * k)))
+
+              def kecil(self, skala=1.0):
+                  return self.im.resize((max(1, int(self.w * skala)), max(1, int(self.h * skala))), Image.LANCZOS)
+
+          def cari_huruf_tebal():
+              for q in ("Montserrat:style=ExtraBold", "Montserrat:style=Bold", "Lato:style=Black", "Lato:style=Heavy",
+                        "Open Sans:style=ExtraBold", "Fira Sans:style=Black", "DejaVu Sans:style=Bold", "Liberation Sans:style=Bold"):
+                  try:
+                      o = subprocess.run(["fc-match", "-f", "%{family}|%{file}", q], capture_output=True, text=True, timeout=10).stdout
+                      fam, berkas = o.split("|", 1)
+                      if q.split(":")[0].lower() in fam.lower() and os.path.exists(berkas):
+                          return berkas
+                  except Exception:
+                      pass
+              return None
+
+          BERKAS_TEBAL = cari_huruf_tebal()
+          _HT = {}
+
+          def tebal(n):
+              n = max(8, int(n))
+              if n not in _HT:
+                  f = None
+                  if BERKAS_TEBAL:
+                      try:
+                          f = ImageFont.truetype(BERKAS_TEBAL, n)
+                          try:
+                              f.set_variation_by_name("ExtraBold")
+                          except Exception:
+                              pass
+                      except Exception:
+                          f = None
+                  _HT[n] = f or huruf(n)
+              return _HT[n]
+
+          def ease_back(p):
+              p = min(max(p, 0.0), 1.0)
+              c1 = 1.70158
+              return 1 + (c1 + 1) * (p - 1) ** 3 + c1 * (p - 1) ** 2
+
+          def teks_tebal(img, teks, cx, cy, ukuran, isi="#ffffff", tepi="#0b1020", tt=10, rot=0, bayang=True):
+              f = tebal(ukuran)
+              tw = int(f.getlength(teks)) + tt * 2 + 40
+              th = int(ukuran * 1.7) + tt * 2 + 40
+              lay = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
+              d = ImageDraw.Draw(lay)
+              if bayang:
+                  d.text((tw / 2, th / 2 + ukuran * 0.08), teks, font=f, fill=(0, 0, 0, 130), anchor="mm", stroke_width=tt, stroke_fill=(0, 0, 0, 130))
+              d.text((tw / 2, th / 2), teks, font=f, fill=isi, anchor="mm", stroke_width=tt, stroke_fill=tepi)
+              if rot:
+                  lay = lay.rotate(rot, resample=Image.BICUBIC, expand=True)
+              img.paste(lay, (int(cx - lay.width / 2), int(cy - lay.height / 2)), lay)
+
+          def stiker(img, teks, cx, cy, warna, t, rot):
+              p = t / 0.38
+              if p <= 0:
+                  return
+              s = ease_back(p)
+              if s < 0.05:
+                  return
+              lay = Image.new("RGBA", (460, 380), (0, 0, 0, 0))
+              d = ImageDraw.Draw(lay)
+              pts = []
+              for k in range(28):
+                  a = math.pi * 2 * k / 28
+                  r = 1.0 if k % 2 == 0 else 0.76
+                  pts.append((230 + 214 * r * math.cos(a), 190 + 168 * r * math.sin(a)))
+              d.polygon([(230 + (x - 230) * 1.07, 190 + (y - 190) * 1.07) for x, y in pts], fill="#ffffff")
+              d.polygon(pts, fill=warna)
+              f = tebal(84 if len(teks) < 7 else 66)
+              d.text((230, 196), teks, font=f, fill="#ffffff", anchor="mm", stroke_width=8, stroke_fill="#14182b")
+              lay = lay.rotate(rot, resample=Image.BICUBIC, expand=True)
+              lay = lay.resize((max(1, int(lay.width * s * 0.85)), max(1, int(lay.height * s * 0.85))), Image.LANCZOS)
+              img.paste(lay, (int(cx - lay.width / 2), int(cy - lay.height / 2)), lay)
+
+          # ---------- subtitle: satu kata besar, muncul membal, kata penting kuning ----------
+          def kata_waktu(teks, lama):
+              kata = teks.split()
+              if not kata or lama <= 0:
+                  return []
+              bobot = [len(k) + 2 + (4 if k[-1] in ",.!?:;" else 0) for k in kata]
+              total, hasil, mulai = float(sum(bobot)), [], 0.0
+              for k, b in zip(kata, bobot):
+                  du = lama * b / total
+                  hasil.append((mulai, du, k))
+                  mulai += du
+              return hasil
+
+          def penting(k):
+              bersih = re.sub(r"[^\w]", "", k)
+              return k[-1] in "!?" or any(c.isdigit() for c in bersih) or len(bersih) >= 8
+
+          def caption(img, teks, t, lama, y=1112, nama=None, warna_nama="#7b3fe4", y_bar=None):
+              kw = kata_waktu(teks, lama)
+              if not kw:
+                  return
+              tt_ = t - 0.12
+              idx = 0
+              for i, (st, du, w_) in enumerate(kw):
+                  if st <= tt_:
+                      idx = i
+              kata = re.sub(r"[^\w'\-]", "", kw[idx][2]).upper()
+              if not kata:
+                  return
+              p = min(max((tt_ - kw[idx][0]) / 0.14, 0), 1)
+              ukuran = int(104 * (0.62 + 0.38 * ease_back(p)))
+              while tebal(ukuran).getlength(kata) > 640 and ukuran > 40:
+                  ukuran -= 6
+              kunci_ = penting(kw[idx][2])
+              warna_t = "#ffd23f" if kunci_ else "#ffffff"
+              aksen = warna_t
+              if nama:
+                  aksen = warna_nama
+                  cw = int(tebal(24).getlength(nama)) + 40
+                  g = ImageDraw.Draw(img)
+                  g.rounded_rectangle((360 - cw / 2, y - 106, 360 + cw / 2, y - 64), 21, fill=aksen, outline="#14182b", width=4)
+                  g.text((360, y - 85), nama, font=tebal(24), fill="#ffffff", anchor="mm", stroke_width=1, stroke_fill="#14182b")
+              teks_tebal(img, kata, 360, y, ukuran, warna_t, tt=11, rot=(-3 if kunci_ and idx % 2 else (3 if kunci_ else 0)))
+              lebar_b = tebal(ukuran).getlength(kata)
+              dur = max(kw[idx][1], 0.15)
+              pr = min(max((tt_ - kw[idx][0]) / dur, 0), 1)
+              yb = y_bar if y_bar else y + 68
+              g = ImageDraw.Draw(img)
+              g.rounded_rectangle((360 - lebar_b / 2, yb, 360 - lebar_b / 2 + max(14, lebar_b * pr), yb + 12), 6, fill=aksen, outline="#14182b", width=3)
+
+          def grading(img):
+              from PIL import ImageEnhance
+              img = ImageEnhance.Color(img).enhance(1.12)
+              return ImageEnhance.Contrast(img).enhance(1.05)
+
+          def konfeti(d, t, n, kecil=False):
+              for k in range(n):
+                  px = (k * 67 + 18 * math.sin(t * 3 + k)) % 720
+                  py = (k * 131 + t * (200 + 30 * (k % 4))) % 1360 - 60
+                  a_ = t * 6 + k
+                  c = [(255, 210, 63), (255, 92, 138), (94, 227, 192), (120, 170, 255)][k % 4]
+                  w_, h_ = (7, 12) if kecil else (9, 15)
+                  d.polygon([(px + math.cos(a_) * w_ - math.sin(a_) * h_, py + math.sin(a_) * w_ + math.cos(a_) * h_),
+                             (px - math.cos(a_) * w_ - math.sin(a_) * h_, py - math.sin(a_) * w_ + math.cos(a_) * h_),
+                             (px - math.cos(a_) * w_ + math.sin(a_) * h_, py - math.sin(a_) * w_ - math.cos(a_) * h_),
+                             (px + math.cos(a_) * w_ + math.sin(a_) * h_, py + math.sin(a_) * w_ - math.cos(a_) * h_)], fill=c + (215,))
+
+          _MERAH = {}
+          def lapis_ekspresi(img, ekspresi, t):
+              if ekspresi == "senang":
+                  ov = Image.new("RGBA", (720, 1280), (0, 0, 0, 0))
+                  konfeti(ImageDraw.Draw(ov), t, 30, True)
+                  return Image.alpha_composite(img.convert("RGBA"), ov).convert("RGB")
+              if ekspresi == "sedih":
+                  from PIL import ImageEnhance
+                  img = ImageEnhance.Brightness(img).enhance(0.86)
+                  ov = Image.new("RGBA", (720, 1280), (0, 0, 0, 0))
+                  d = ImageDraw.Draw(ov)
+                  for k in range(46):
+                      px = (k * 89) % 760 - 20
+                      py = (k * 151 + t * 900) % 1320 - 20
+                      d.line((px, py, px - 10, py + 34), fill=(190, 215, 255, 150), width=3)
+                  return Image.alpha_composite(img.convert("RGBA"), ov).convert("RGB")
+              if ekspresi == "marah":
+                  if "m" not in _MERAH:
+                      yy_, xx_ = np.mgrid[0:1280, 0:720]
+                      dd = np.sqrt(((xx_ - 360) / 360) ** 2 + ((yy_ - 640) / 640) ** 2)
+                      _MERAH["m"] = np.clip((dd - 0.55) / 0.6, 0, 1)[..., None].astype(np.float32)
+                  m = _MERAH["m"] * (0.40 + 0.18 * math.sin(t * 9))
+                  a = np.asarray(img).astype(np.float32)
+                  a = a * (1 - m) + np.array([230, 40, 50], np.float32) * m
+                  return Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
+              return img
+
+          def dorong(terakhir, img, f, sisi):
+              # transisi geser antar adegan
+              if terakhir is None or f >= 8:
+                  return img
+              pp = (f + 1) / 9
+              ee = pp * pp * (3 - 2 * pp)
+              kanvas = Image.new("RGB", (720, 1280))
+              kanvas.paste(terakhir, (int(-720 * sisi * ee), 0))
+              kanvas.paste(img, (int(720 * sisi * (1 - ee)), 0))
+              return kanvas
+
+          def tempel(img, v):
+              # tempel kanvas Kv (720x1280) ke gambar RGB
+              lay = v.kecil(1.0)
+              base = img.convert("RGBA")
+              base.alpha_composite(lay)
+              return base.convert("RGB")
+
+          _AWAN = {}
+          def awan(lebar):
+              if lebar not in _AWAN:
+                  v = Kv(300, 130)
+                  for dx, dy, r in ((70, 80, 46), (130, 62, 58), (195, 80, 48), (150, 90, 44), (100, 94, 40)):
+                      v.oval(dx - r, dy - r * 0.8 + 6, dx + r, dy + r * 0.8 + 6, "#dbeafa")
+                  for dx, dy, r in ((70, 76, 46), (130, 58, 58), (195, 76, 48), (150, 84, 44), (100, 88, 40)):
+                      v.oval(dx - r, dy - r * 0.8, dx + r, dy + r * 0.8, "#ffffff")
+                  _AWAN[lebar] = v.kecil(lebar / 300)
+              return _AWAN[lebar]
+
+          # ---------- dekorasi ruang wawancara (digambar sekali per level) ----------
+          def tanaman_w(v, x, y, s=1.0, pot="#c4683a"):
+              v.poly([(x - 34 * s, y - 60 * s), (x + 34 * s, y - 60 * s), (x + 24 * s, y), (x - 24 * s, y)], pot)
+              v.rect(x - 38 * s, y - 70 * s, x + 38 * s, y - 56 * s, gl(pot, 0.15), 4)
+              for dx, dy, r in ((0, -150, 34), (-34, -120, 28), (34, -125, 30), (-12, -185, 26), (20, -175, 24)):
+                  v.oval(x + (dx - r) * s, y + (dy - r * 1.5) * s, x + (dx + r) * s, y + (dy + r * 1.5) * s, "#3aa857" if dx % 2 == 0 else "#2f9a4a")
+
+          _DEKORW = {}
+          def dekor_wawancara(img, level):
+              v = Kv(720, 1280)
+              # pemandangan kota di jendela
+              for x in (30, 560):
+                  for i in range(5):
+                      h = 40 + (i * 37 + x) % 90
+                      v.rect(x + 8 + i * 24, 430 - h, x + 28 + i * 24, 432, "#6b84a3")
+                      for wy in range(int(430 - h + 8), 424, 16):
+                          v.rect(x + 13 + i * 24, wy, x + 18 + i * 24, wy + 7, "#ffe9a8")
+                  v.oval(x + 80, 268, x + 116, 304, "#fff0a8")
+                  v.line([(x + 65, 250), (x + 65, 440)], "#5b4636", 7)
+                  v.poly([(x - 18, 236), (x + 22, 236), (x + 8, 460), (x - 18, 460)], "#9b2f3a")
+                  v.poly([(x + 148, 236), (x + 112, 236), (x + 126, 460), (x + 148, 460)], "#9b2f3a")
+                  v.line([(x - 26, 236), (x + 156, 236)], "#5b4636", 8)
+              # lampu gantung + kabel
+              for x in (200, 520):
+                  v.line([(x, 0), (x, 118)], "#2b2b2b", 3)
+                  v.poly([(x - 46, 160), (x + 46, 160), (x + 24, 118), (x - 24, 118)], "#2e3350")
+                  v.oval(x - 20, 150, x + 20, 176, "#fff4c2")
+              # piagam berbingkai
+              for x0 in (178, 482):
+                  v.rect(x0 - 6, 308, x0 + 66, 392, "#6b4a2f", 4)
+                  v.rect(x0, 314, x0 + 60, 386, "#fdf6e3")
+                  v.line([(x0 + 10, 336), (x0 + 50, 336)], "#8d6f55", 3)
+                  v.line([(x0 + 10, 350), (x0 + 50, 350)], "#8d6f55", 3)
+                  v.oval(x0 + 22, 360, x0 + 38, 376, "#e63946")
+              # tanaman, rak buku, dispenser
+              tanaman_w(v, 172, 700, 0.5)
+              tanaman_w(v, 548, 700, 0.5, "#4a6fa5")
+              v.rect(256, 640, 464, 652, "#6b4a2f", 3)
+              for i, c in enumerate(("#e63946", "#2a9d8f", "#ffd23f", "#457b9d", "#9b5de5", "#ff9a3d", "#3aa857")):
+                  v.rect(262 + i * 28, 600 + (i % 3) * 5, 284 + i * 28, 640, c, 3)
+              # papan skor level di dinding atas
+              lay = v.kecil(1.0)
+              base = img.convert("RGBA")
+              base.alpha_composite(lay)
+              return base.convert("RGB")
+
+          def hidup_wawancara(img, level, jenis, t):
+              ov = Image.new("RGBA", (720, 1280), (0, 0, 0, 0))
+              d = ImageDraw.Draw(ov)
+              gs = (t * 130) % 1100 - 200
+              d.polygon([(gs, 0), (gs + 60, 0), (gs - 130, 800), (gs - 190, 800)], fill=(255, 255, 255, 18))
+              for k in range(22):
+                  px = (k * 53 + t * 12 * (1 + k % 3)) % 720
+                  py = (k * 97 + t * 8 * (1 + k % 2)) % 700 + 120
+                  rr = 2 + k % 3
+                  d.ellipse((px - rr, py - rr, px + rr, py + rr), fill=(255, 247, 214, 110))
+              if jenis == "akhir":
+                  konfeti(d, t, 40)
+              return Image.alpha_composite(img.convert("RGBA"), ov).convert("RGB")
+
+          STIKER_W = {"tips": ("TIPS!", "#2fb36d"), "akhir": ("GG!", "#7b3fe4"), "tanya": ("HMM...", "#ff7a1a")}
 
           def taruh(wadah, bunyi, mulai):
               akhir = min(len(wadah), mulai + len(bunyi))
@@ -399,7 +711,8 @@ jobs:
                   stdin=subprocess.PIPE)
               dinding = {lv: latar(lv) for lv in range(6)}
               jalan = 0
-              for a in adegan:
+              terakhir = None
+              for urut, a in enumerate(adegan):
                   level, jenis, v = a["level"], a["jenis"], a["suara"]
                   rambut, kacamata, kumis, mulut = TOKOH[level - 1 if level else 0]
                   warna = WARNA[level - 1] if level else WARNA[4]
@@ -440,11 +753,8 @@ jobs:
                       g.rounded_rectangle((48, atas + 10, 688, atas + 310), 30, fill="#3d2414")
                       g.rounded_rectangle((40, atas, 680, atas + 300), 30, fill="white")
                       g.rounded_rectangle((40, atas, 680, atas + 80), 30, fill=warna)
-                      g.text((360, atas + 40), a["judul"], font=huruf(36), fill="white", anchor="mm",
-                             stroke_width=1, stroke_fill="white")
+                      g.text((360, atas + 40), a["judul"], font=tebal(32), fill="white", anchor="mm")
                       teks_kartu(g, a["isi"], atas + 95)
-                      if a["narasi"]:
-                          subtitle(g, a["narasi"], t, len(v) / SR)
                       # CV di tangan pelamar
                       g.rectangle((285, 1185, 435, 1280), fill="#f7f7f2", outline="#444444", width=4)
                       g.text((360, 1225), "CV", font=huruf(46), fill="#24408e", anchor="mm")
@@ -453,8 +763,8 @@ jobs:
                       if level:
                           g.rounded_rectangle((40, 55, 680, 180), 24, fill="#171a2b")
                           pop = 1 + 0.35 * (1 - halus(t / 0.35)) if jenis == "tanya" else 1
-                          g.text((360, 100), f"LEVEL {level} / 5", font=huruf(int(48 * pop)), fill="white",
-                                 anchor="mm", stroke_width=1, stroke_fill="white")
+                          g.text((360, 100), f"LEVEL {level} / 5", font=tebal(int(46 * pop)), fill="white",
+                                 anchor="mm")
                           for i in range(5):
                               g.rounded_rectangle((110 + i * 102, 140, 200 + i * 102, 162), 10,
                                                   fill=warna if i < level else "#4a4e69")
@@ -463,14 +773,14 @@ jobs:
                           if t > 0.8:
                               gb = int(halus((t - 0.8) / 0.2) * 700)
                           g.rounded_rectangle((120 + gb, 200, 600 + gb, 280), 20, fill="#ffd23f", outline="#171a2b", width=5)
-                          g.text((360 + gb, 240), "LEVEL UP!" if level > 1 else "MULAI!", font=huruf(50),
-                                 fill="#171a2b", anchor="mm", stroke_width=1, stroke_fill="#171a2b")
+                          g.text((360 + gb, 240), "LEVEL UP!" if level > 1 else "MULAI!", font=tebal(48),
+                                 fill="#171a2b", anchor="mm")
                       if jenis == "hitung":
                           rad = int(68 * (1 + 0.3 * (1 - halus(t / 0.25))))
                           g.ellipse((600 - rad, 640 - rad, 600 + rad, 640 + rad), fill="#171a2b")
                           g.arc((600 - rad, 640 - rad, 600 + rad, 640 + rad), -90, -90 + 360 * (1 - f / a["frame"]),
                                 fill="#ffd23f", width=12)
-                          g.text((600, 640), str(a["angka"]), font=huruf(int(rad * 1.2)), fill="#ffd23f", anchor="mm")
+                          g.text((600, 640), str(a["angka"]), font=tebal(int(rad * 1.2)), fill="#ffd23f", anchor="mm")
                       # zoom pelan + guncangan makin kuat di level tinggi
                       z = 1.03 + 0.04 * f / a["frame"]
                       amp = level * 1.8 * max(0, 1 - t / 0.45) if jenis == "tanya" else (5 if jenis == "hitung" and a["angka"] == 1 else 0)
@@ -479,6 +789,22 @@ jobs:
                       ox = max(-mx, min(mx, amp * math.sin(jalan * 2.3)))
                       oy = max(-my, min(my, amp * math.cos(jalan * 3.1)))
                       img = img.resize((720, 1280), Image.BILINEAR, box=(mx + ox, my + oy, mx + ox + w, my + oy + h))
+                      img = grading(img)
+                      img = hidup_wawancara(img, level, jenis, jalan / FPS)
+                      sisi = 1 if urut % 2 else -1
+                      sk = None
+                      if jenis in ("tips", "akhir", "tanya") and t < 1.3:
+                          sk = STIKER_W[jenis]
+                      elif jenis == "hitung" and a["angka"] == 1 and t > 0.3:
+                          sk = ("WAKTU!", "#e0454f")
+                      if sk:
+                          tt2 = t if jenis != "hitung" else t - 0.3
+                          stiker(img, sk[0], 560 if sisi < 0 else 160, 560 + 6 * math.sin(t * 9), sk[1], tt2, -9 * sisi)
+                      if a["narasi"]:
+                          caption(img, a["narasi"], t, len(v) / SR, y=1090, y_bar=1156)
+                      img = dorong(terakhir, img, f, sisi)
+                      if f == a["frame"] - 1:
+                          terakhir = img.copy()
                       proses.stdin.write(img.tobytes())
                       jalan += 1
               proses.stdin.close()
